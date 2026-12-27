@@ -205,6 +205,11 @@ FString AEasyDDAutoUploadSubsystem::UserIdOf(const AFGCharacterPlayer* Character
 	return EasyDD::AutoUpload::Detail::UserIdOfState(Character ? Character->GetPlayerState() : nullptr);
 }
 
+#if defined(EASYDD_DEV_SPIKE) && EASYDD_DEV_SPIKE
+/** Tests only (EasyDD.Dev.SeparatePlayers): two games on one PC share one account, so one ID; this keeps them apart. */
+bool GEasyDDDevSeparatePlayers = false;
+#endif
+
 FString EasyDD::AutoUpload::Detail::UserIdOfState(const APlayerState* PlayerState)
 {
 	const AFGPlayerState* State = Cast<AFGPlayerState>(PlayerState);
@@ -221,6 +226,13 @@ FString EasyDD::AutoUpload::Detail::UserIdOfState(const APlayerState* PlayerStat
 		// No online ID (offline play): fall back to the name, which is stable for the same account.
 		Id = TEXT("name:") + State->GetPlayerName();
 	}
+#if defined(EASYDD_DEV_SPIKE) && EASYDD_DEV_SPIKE
+	const APlayerController* Controller = GEasyDDDevSeparatePlayers ? State->GetPlayerController() : nullptr;
+	if (Controller && !Controller->IsLocalController())
+	{
+		Id += TEXT("#joined");
+	}
+#endif
 	return Id;
 }
 

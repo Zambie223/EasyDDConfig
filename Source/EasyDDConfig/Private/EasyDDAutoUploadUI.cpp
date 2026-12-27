@@ -635,6 +635,11 @@ void UEasyDDAutoUploadBar::Refresh()
 	SummaryText->SetToolTipText(Detail);
 }
 
+FText UEasyDDAutoUploadBar::GetSummary() const
+{
+	return SummaryText ? SummaryText->GetText() : FText::GetEmpty();
+}
+
 void UEasyDDAutoUploadBar::Toggle()
 {
 	UEasyDDConfigRCO* Rco = GetRco();
@@ -1380,6 +1385,32 @@ void UEasyDDAutoUploadPicker::UpdateNameLine()
 	}
 }
 
+TArray<const UEasyDDAutoUploadTile*> UEasyDDAutoUploadPicker::ShownTiles(int32& OutColumns) const
+{
+	TArray<const UEasyDDAutoUploadTile*> Shown;
+	float FirstRowY = 0.f;
+	OutColumns = 0;
+	for (const UEasyDDAutoUploadTile* Tile : Tiles)
+	{
+		if (!Tile || !Tile->GetButton() || Tile->GetVisibility() != ESlateVisibility::Visible)
+		{
+			continue;
+		}
+		const float Y = Tile->GetCachedGeometry().GetAbsolutePosition().Y;
+		if (Shown.Num() == 0)
+		{
+			FirstRowY = Y;
+		}
+		if (OutColumns == Shown.Num() && FMath::Abs(Y - FirstRowY) < 1.f)
+		{
+			++OutColumns;
+		}
+		Shown.Add(Tile);
+	}
+	OutColumns = FMath::Max(OutColumns, 1);
+	return Shown;
+}
+
 UWidget* UEasyDDAutoUploadPicker::NavigationTarget(const EUINavigation Direction, const int32 UserIndex) const
 {
 	const auto HasFocus = [UserIndex](const UWidget* Widget)
@@ -1389,29 +1420,12 @@ UWidget* UEasyDDAutoUploadPicker::NavigationTarget(const EUINavigation Direction
 	};
 	const auto Shown = [](const UWidget* Widget) { return Widget && Widget->GetVisibility() == ESlateVisibility::Visible; };
 
-	// The tiles shown, in grid order; columns from their laid-out rows.
-	TArray<UButton*> Cells;
-	float FirstRowY = 0.f;
 	int32 Columns = 0;
-	for (const UEasyDDAutoUploadTile* Tile : Tiles)
+	TArray<UButton*> Cells;
+	for (const UEasyDDAutoUploadTile* Tile : ShownTiles(Columns))
 	{
-		UButton* Button = Tile ? Tile->GetButton() : nullptr;
-		if (!Button || !Shown(Tile))
-		{
-			continue;
-		}
-		const float Y = Tile->GetCachedGeometry().GetAbsolutePosition().Y;
-		if (Cells.Num() == 0)
-		{
-			FirstRowY = Y;
-		}
-		if (Columns == Cells.Num() && FMath::Abs(Y - FirstRowY) < 1.f)
-		{
-			++Columns;
-		}
-		Cells.Add(Button);
+		Cells.Add(Tile->GetButton());
 	}
-	Columns = FMath::Max(Columns, 1);
 	TArray<UButton*> Footer;
 	for (UButton* Button : {ResetButton.Get(), ClearButton.Get(), DoneButton.Get()})
 	{

@@ -51,6 +51,8 @@ public:
 	void Toggle();
 	/** Gives the player's focus to Edit... (the picker closing: a gamepad user lands where they opened it). */
 	void FocusEdit();
+	/** What the bar's summary says (tests). */
+	FText GetSummary() const;
 
 protected:
 	virtual void NativeConstruct() override;
@@ -173,6 +175,9 @@ public:
 	int32 NumPicked() const { return Editing.List(EditedList()).Num(); }
 	/** A tile reporting the mouse over it (nullptr: it left); the name line follows. */
 	void SetHoveredTile(UEasyDDAutoUploadTile* Tile, bool bHovered);
+	/** The tiles the search and mode leave visible, in grid order, and how many the first laid-out row holds. */
+	TArray<const UEasyDDAutoUploadTile*> ShownTiles(int32& OutColumns) const;
+	const UEasyDDAutoUploadTile* GetFocusedTile() const { return FocusedTile.Get(); }
 	/** What the name line shows (tests). */
 	FText GetNameLine() const;
 

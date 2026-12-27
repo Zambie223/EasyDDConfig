@@ -152,6 +152,9 @@ void UEasyDDSpikeButton::OnClicked()
 
 #if EASYDD_DEV_SPIKE
 
+/** Defined next to UserIdOfState (EasyDDAutoUploadSubsystem.cpp). */
+extern bool GEasyDDDevSeparatePlayers;
+
 // ------------------------------------------------------------------ helpers
 namespace
 {
@@ -173,7 +176,9 @@ namespace
 	FString PlayerLabel(const AFGCharacterPlayer* Player)
 	{
 		const APlayerState* State = Player ? Player->GetPlayerState() : nullptr;
-		return State ? State->GetPlayerName() : (Player ? Player->GetName() : TEXT("?"));
+		// On a listen host, say which player it is: in tests both games run under one account and one name.
+		const TCHAR* Role = State && Player->GetNetMode() == NM_ListenServer ? (Player->IsLocallyControlled() ? TEXT("[host] ") : TEXT("[joined] ")) : TEXT("");
+		return Role + (State ? State->GetPlayerName() : (Player ? Player->GetName() : FString(TEXT("?"))));
 	}
 
 	bool HasAuthority(const UWorld* World) { return World && World->GetNetMode() != NM_Client; }
@@ -780,9 +785,26 @@ namespace
 	{
 		double Due = 0.0;
 		FString Command;
+		bool bAfterJoin = false;
 	};
 	TArray<FLaterCommand> GLater;
 	double GLaterClock = 0.0;
+	/** Runs only on a host, while another player's character is in the world (EasyDD.Dev.RunAfterJoin). */
+	double GJoinClock = 0.0;
+
+	bool HasJoinedPlayer(const UWorld* World)
+	{
+		for (FConstPlayerControllerIterator It = World->GetPlayerControllerIterator(); It; ++It)
+		{
+			const APlayerController* Controller = It->Get();
+			const AFGCharacterPlayer* Character = Controller && !Controller->IsLocalController() ? Cast<AFGCharacterPlayer>(Controller->GetPawn()) : nullptr;
+			if (Character && Character->HasActorBegunPlay())
+			{
+				return true;
+			}
+		}
+		return false;
+	}
 	FTSTicker::FDelegateHandle GLaterTicker;
 
 	UWorld* LocalGameWorld()
@@ -817,13 +839,19 @@ namespace
 		// At most a quarter second per frame: the first frame after a save loads can take half a minute, and counting it
 		// in full made every queued command run at once (layout run, 2026-11-26).
 		GLaterClock += FMath::Min(DeltaTime, 0.25f);
+		if (World->GetNetMode() == NM_ListenServer && HasJoinedPlayer(World))
+		{
+			GJoinClock += FMath::Min(DeltaTime, 0.25f);
+		}
 		for (int32 Index = 0; Index < GLater.Num(); ++Index)
 		{
-			if (GLater[Index].Due <= GLaterClock)
+			const double Clock = GLater[Index].bAfterJoin ? GJoinClock : GLaterClock;
+			if (GLater[Index].Due <= Clock)
 			{
 				const FString Command = GLater[Index].Command;
+				const TCHAR* Since = GLater[Index].bAfterJoin ? TEXT(" after the join") : TEXT("");
 				GLater.RemoveAt(Index--);
-				UE_LOG(LogEasyDDConfig, Log, TEXT("SPIKE LATER at %.1f s: %s"), GLaterClock, *Command);
+				UE_LOG(LogEasyDDConfig, Log, TEXT("SPIKE LATER at %.1f s%s: %s"), Clock, Since, *Command);
 				// Through the player controller, like the console: that also reaches the viewport's commands (shot).
 				if (APlayerController* Controller = World->GetFirstPlayerController())
 				{
@@ -856,6 +884,36 @@ namespace
 				GLaterTicker = FTSTicker::GetCoreTicker().AddTicker(FTickerDelegate::CreateStatic(&TickLater));
 			}
 			SpikeOut(Ar, FString::Printf(TEXT("Queued for %.1f s after the world is ready: %s"), Later.Due, *Later.Command));
+		}));
+
+	FAutoConsoleCommandWithWorldArgsAndOutputDevice GRunAfterJoin(
+		TEXT("EasyDD.Dev.RunAfterJoin"),
+		TEXT("EasyDD.Dev.RunAfterJoin <seconds> <command...> - like RunLater, counted from another player's character entering this host's world."),
+		FConsoleCommandWithWorldArgsAndOutputDeviceDelegate::CreateLambda([](const TArray<FString>& Args, UWorld*, FOutputDevice& Ar)
+		{
+			if (Args.Num() < 2)
+			{
+				SpikeOut(Ar, TEXT("Usage: EasyDD.Dev.RunAfterJoin <seconds> <command...>"));
+				return;
+			}
+			FLaterCommand Later;
+			Later.Due = FMath::Max(FCString::Atod(*Args[0]), 0.1); // never before anyone joined
+			Later.bAfterJoin = true;
+			Later.Command = FString::Join(TArrayView<const FString>(Args).RightChop(1), TEXT(" "));
+			GLater.Add(Later);
+			if (!GLaterTicker.IsValid())
+			{
+				GLaterTicker = FTSTicker::GetCoreTicker().AddTicker(FTickerDelegate::CreateStatic(&TickLater));
+			}
+		}));
+
+	FAutoConsoleCommandWithWorldArgsAndOutputDevice GSeparatePlayers(
+		TEXT("EasyDD.Dev.SeparatePlayers"),
+		TEXT("EasyDD.Dev.SeparatePlayers - host: gives joined players their own auto-upload record even under the host's account (two games on one PC)."),
+		FConsoleCommandWithWorldArgsAndOutputDeviceDelegate::CreateLambda([](const TArray<FString>&, UWorld*, FOutputDevice& Ar)
+		{
+			GEasyDDDevSeparatePlayers = true;
+			SpikeOut(Ar, TEXT("Joined players now get their own record"));
 		}));
 
 	FAutoConsoleCommandWithWorldArgsAndOutputDevice GOpenInventory(
@@ -1356,17 +1414,76 @@ namespace
 				const UEnum* VisEnum = StaticEnum<ESlateVisibility>();
 				const TSharedPtr<SWidget> PickerSlate = Picker->GetCachedWidget();
 				Result = FString::Printf(TEXT("state: picker %s, %d picked, picker scroll %s, upload scroll %s; picker visibility %s, slate %s, ")
-					TEXT("live pickers %d (open %d); name line '%s'"), Picker->IsOpen() ? TEXT("open") : TEXT("closed"), Picker->NumPicked(),
+					TEXT("live pickers %d (open %d); name line '%s'; bar '%s'"), Picker->IsOpen() ? TEXT("open") : TEXT("closed"), Picker->NumPicked(),
 					*Scroll(Picker, TEXT("GridScroll")), *Scroll(Panel, TEXT("EasyDD_UploadScroll")),
 					*VisEnum->GetNameStringByValue(static_cast<int64>(Picker->GetVisibility())),
 					PickerSlate.IsValid() ? *PickerSlate->GetVisibility().ToString() : TEXT("none"), LivePickers, OpenPickers,
-					*Picker->GetNameLine().ToString().TrimStartAndEnd());
+					*Picker->GetNameLine().ToString().TrimStartAndEnd(), *Bar->GetSummary().ToString());
 			}
 			else
 			{
 				Result = TEXT("usage: toggle | open | mode only|except | pick <item> | search <text> | done | focusedit | state");
 			}
 			SpikeOut(Ar, FString::Printf(TEXT("AutoUploadUI: %s"), *Result));
+		}));
+
+	/** One press of the walk to an item (EasyDD.Dev.PadPick); true while it is still under way. */
+	bool TickPadPick(const TWeakObjectPtr<UClass> Item, const TSharedRef<int32> Presses)
+	{
+		UWorld* World = LocalGameWorld();
+		const UEasyDDAutoUploadPicker* Picker = World ? FindLiveAutoUploadWidget<UEasyDDAutoUploadPicker>(World) : nullptr;
+		APlayerController* Controller = World ? World->GetFirstPlayerController() : nullptr;
+		if (!Item.IsValid() || !Picker || !Picker->IsOpen() || !Controller)
+		{
+			UE_LOG(LogEasyDDConfig, Log, TEXT("SPIKE PadPick: FAILED, the picker is not open"));
+			return false;
+		}
+		int32 Columns = 1;
+		const TArray<const UEasyDDAutoUploadTile*> Shown = Picker->ShownTiles(Columns);
+		const int32 Target = Shown.IndexOfByPredicate([&Item](const UEasyDDAutoUploadTile* Tile) { return Tile->Item.Get() == Item.Get(); });
+		const int32 Focused = Shown.IndexOfByKey(Picker->GetFocusedTile());
+		if (Target == INDEX_NONE || ++*Presses > 80)
+		{
+			UE_LOG(LogEasyDDConfig, Log, TEXT("SPIKE PadPick: FAILED, %s %s"), *Item->GetName(), Target == INDEX_NONE ? TEXT("has no tile") : TEXT("not reached in 80 presses"));
+			return false;
+		}
+		const TCHAR* Key = TEXT("Down"); // from the mode buttons, into the list
+		if (Focused == Target)
+		{
+			Key = TEXT("A");
+		}
+		else if (Focused != INDEX_NONE && Focused / Columns != Target / Columns)
+		{
+			Key = Focused / Columns < Target / Columns ? TEXT("Down") : TEXT("Up");
+		}
+		else if (Focused != INDEX_NONE)
+		{
+			Key = Focused < Target ? TEXT("Right") : TEXT("Left");
+		}
+		Controller->ConsoleCommand(FString::Printf(TEXT("TestHelper.Pad %s 0.05"), Key), /*bWriteToLog=*/true);
+		if (Focused == Target)
+		{
+			UE_LOG(LogEasyDDConfig, Log, TEXT("SPIKE PadPick: A on %s after %d presses (%s)"), *Item->GetName(), *Presses - 1, *Picker->GetNameLine().ToString());
+			return false;
+		}
+		return true;
+	}
+
+	FAutoConsoleCommandWithWorldArgsAndOutputDevice GPadPick(
+		TEXT("EasyDD.Dev.PadPick"),
+		TEXT("EasyDD.Dev.PadPick <item> - with the picker open: walks to the item's tile with real D-pad presses (TestHelper.Pad) and presses A on it."),
+		FConsoleCommandWithWorldArgsAndOutputDeviceDelegate::CreateLambda([](const TArray<FString>& Args, UWorld*, FOutputDevice& Ar)
+		{
+			UClass* Item = Args.Num() == 1 ? FindItemClass(Args[0]) : nullptr;
+			if (!Item)
+			{
+				SpikeOut(Ar, TEXT("PadPick: FAILED, usage: EasyDD.Dev.PadPick <item> (item not found?)"));
+				return;
+			}
+			FTSTicker::GetCoreTicker().AddTicker(FTickerDelegate::CreateLambda([Item = TWeakObjectPtr<UClass>(Item), Presses = MakeShared<int32>(0)](float)
+			{
+				return TickPadPick(Item, Presses);
+			}), 0.25f);
 		}));
 
 	/**
