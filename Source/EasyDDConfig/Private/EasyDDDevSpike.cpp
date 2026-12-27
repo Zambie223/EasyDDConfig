@@ -28,11 +28,13 @@
 #include "Components/PanelWidget.h"
 #include "Engine/World.h"
 #include "EngineUtils.h"
+#include "Buildables/FGCentralStorageContainer.h"
 #include "FGCentralStorageSubsystem.h"
 #include "FGCharacterPlayer.h"
 #include "FGInventoryComponent.h"
 #include "FGPlayerSettings.h"
 #include "FGUnlockSubsystem.h"
+#include "FGUseableInterface.h"
 #include "Equipment/FGAmmoType.h"
 #include "Equipment/FGEquipment.h"
 #include "GameFramework/PlayerState.h"
@@ -776,6 +778,66 @@ namespace
 			}
 			Character->Input_ToggleInventory(FInputActionValue(true));
 			SpikeOut(Ar, TEXT("Toggled the inventory"));
+		}));
+
+	/** The Dimensional Depot uploader holding the most items (go), or the one nearest to the player (use). */
+	AFGCentralStorageContainer* FindUploader(UWorld* World, const AFGCharacterPlayer* Character, const bool bNearest)
+	{
+		AFGCentralStorageContainer* Best = nullptr;
+		double BestScore = -TNumericLimits<double>::Max();
+		for (TActorIterator<AFGCentralStorageContainer> It(World); It; ++It)
+		{
+			double Score = 0.0;
+			if (bNearest)
+			{
+				Score = -FVector::DistSquared(It->GetActorLocation(), Character->GetActorLocation());
+			}
+			else if (const UFGInventoryComponent* Inventory = GetObjectProperty<UFGInventoryComponent>(*It, TEXT("mStorageInventory")))
+			{
+				Score = Inventory->GetNumItems(nullptr);
+			}
+			if (Score > BestScore)
+			{
+				Best = *It;
+				BestScore = Score;
+			}
+		}
+		return Best;
+	}
+
+	FAutoConsoleCommandWithWorldArgsAndOutputDevice GUploader(
+		TEXT("EasyDD.Dev.Uploader"),
+		TEXT("EasyDD.Dev.Uploader <go | use> - go: puts the player next to the fullest uploader; use: opens the nearest uploader's panel, as the use key does."),
+		FConsoleCommandWithWorldArgsAndOutputDeviceDelegate::CreateLambda([](const TArray<FString>& Args, UWorld* World, FOutputDevice& Ar)
+		{
+			APlayerController* Controller = World ? World->GetFirstPlayerController() : nullptr;
+			AFGCharacterPlayer* Character = Controller ? Cast<AFGCharacterPlayer>(Controller->GetPawn()) : nullptr;
+			const bool bUse = Args.Num() == 1 && Args[0] == TEXT("use");
+			AFGCentralStorageContainer* Uploader = Character ? FindUploader(World, Character, bUse) : nullptr;
+			if (!Uploader || (!bUse && (Args.Num() != 1 || Args[0] != TEXT("go"))))
+			{
+				SpikeOut(Ar, TEXT("Uploader: FAILED, no uploader or player, or usage: EasyDD.Dev.Uploader <go | use>"));
+				return;
+			}
+			if (!bUse)
+			{
+				const FVector Spot = Uploader->GetActorLocation() + Uploader->GetActorForwardVector() * 500.0 + FVector(0.0, 0.0, 200.0);
+				const FRotator Facing(0.0, (Uploader->GetActorLocation() - Spot).Rotation().Yaw, 0.0);
+				const bool bMoved = Character->TeleportTo(Spot, Facing);
+				Controller->SetControlRotation(Facing);
+				SpikeOut(Ar, FString::Printf(TEXT("Uploader: go to %s: %s"), *Uploader->GetName(), bMoved ? TEXT("ok") : TEXT("FAILED")));
+				return;
+			}
+			FUseState State;
+			IFGUseableInterface::Execute_UpdateUseState(Uploader, Character, Uploader->GetActorLocation(), Cast<UPrimitiveComponent>(Uploader->GetRootComponent()), State);
+			const UClass* Reported = State.GetState();
+			if (!UFGUseState::CanUseInState(State.GetState()))
+			{
+				State.SetUseState(UFGUseState_Valid::StaticClass());
+			}
+			IFGUseableInterface::Execute_OnUse(Uploader, Character, State);
+			SpikeOut(Ar, FString::Printf(TEXT("Uploader: used %s from %.0f cm (state %s)"), *Uploader->GetName(),
+				FVector::Dist(Uploader->GetActorLocation(), Character->GetActorLocation()), Reported ? *Reported->GetName() : TEXT("none")));
 		}));
 
 	/** The upload panel's inventory grid in the open inventory screen, or null. */
