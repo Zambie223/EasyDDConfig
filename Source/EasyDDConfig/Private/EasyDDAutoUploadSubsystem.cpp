@@ -410,10 +410,15 @@ void AEasyDDAutoUploadSubsystem::CommitEdit(AFGPlayerController* Sender, const b
 	// Only the player's changes to the defaults are kept (see FEasyDDAutoUploadSettings::NeverUpload).
 	const int32 NeverCount = Edit.NeverUpload.Num();
 	const TSet<TSubclassOf<UFGItemDescriptor>> Never(Edit.NeverUpload);
-	const TArray<TSubclassOf<UFGItemDescriptor>>& Defaults = GetProtectedDefaults();
+	// The defaults as they were when the edit began. If they were only built since then, comparing with the new list would
+	// read every default as "removed by the player" and leave all equipment unprotected.
+	const TArray<TSubclassOf<UFGItemDescriptor>> Defaults = MoveTemp(Edit.NeverDefaults);
 	const TSet<TSubclassOf<UFGItemDescriptor>> DefaultSet(Defaults);
 	Edit.NeverAdded.Reset();
-	Edit.NeverRemoved.Reset();
+	if (Defaults.Num() > 0) // without defaults nothing is known about removals: keep the saved ones
+	{
+		Edit.NeverRemoved.Reset();
+	}
 	for (const TSubclassOf<UFGItemDescriptor>& Item : Edit.NeverUpload)
 	{
 		if (!DefaultSet.Contains(Item))
@@ -443,19 +448,26 @@ void AEasyDDAutoUploadSubsystem::CommitEdit(AFGPlayerController* Sender, const b
 
 void AEasyDDAutoUploadSubsystem::SetPlayerExistingItems(AFGPlayerController* Sender, const bool bExistingItems)
 {
-	const FString UserId = UserIdOf(Sender);
-	if (UserId.IsEmpty())
+	if (!Sender)
 	{
 		return;
 	}
-	bool& Value = ExistingItemsByUser.FindOrAdd(UserId, true);
-	if (Value != bExistingItems)
+	const TWeakObjectPtr<APlayerController> Key(Sender);
+	const bool* Before = ExistingItemsByPlayer.Find(Key);
+	const bool bChanged = Before ? *Before != bExistingItems : !bExistingItems; // "on" is the default: not worth a line per join
+	ExistingItemsByPlayer.Add(Key, bExistingItems);
+	if (bChanged)
 	{
-		Value = bExistingItems;
 		UE_LOG(LogEasyDDConfig, Log, TEXT("Auto-upload: %s moves %s"), Sender->PlayerState ? *Sender->PlayerState->GetPlayerName() : TEXT("?"),
 			bExistingItems ? TEXT("listed items whenever an upload slot is free") : TEXT("only items as they arrive"));
 	}
-	MarkDirty(UserId);
+	MarkDirty(UserIdOf(Sender));
+}
+
+const bool* AEasyDDAutoUploadSubsystem::FindExistingItems(const AFGCharacterPlayer* Character) const
+{
+	const APlayerState* State = Character ? Character->GetPlayerState() : nullptr;
+	return State ? ExistingItemsByPlayer.Find(TWeakObjectPtr<APlayerController>(State->GetPlayerController())) : nullptr;
 }
 
 void AEasyDDAutoUploadSubsystem::ClearKeepAmounts(AFGPlayerController* Sender)
@@ -529,7 +541,7 @@ void AEasyDDAutoUploadSubsystem::NotifyUploadRemoved(AFGCharacterPlayer* Charact
 	if (FRuntime* Runtime = Runtimes.Find(TWeakObjectPtr<AFGCharacterPlayer>(Character)))
 	{
 		// A slot came free (an item uploaded, or the player took one out); only the "whenever there's room" timing uses it.
-		const bool* Existing = ExistingItemsByUser.Find(Runtime->UserId);
+		const bool* Existing = FindExistingItems(Character);
 		if (!Existing || *Existing)
 		{
 			Runtime->bDirty = true;
@@ -545,6 +557,13 @@ void AEasyDDAutoUploadSubsystem::OnBindScan()
 	if (!World)
 	{
 		return;
+	}
+	for (auto It = ExistingItemsByPlayer.CreateIterator(); It; ++It)
+	{
+		if (!It.Key().IsValid())
+		{
+			It.RemoveCurrent(); // left the game; sent again on the next join
+		}
 	}
 	// Drop characters that are gone or have no player right now (driving a vehicle counts; they are bound again afterwards).
 	for (auto It = Runtimes.CreateIterator(); It; ++It)
@@ -627,6 +646,12 @@ void AEasyDDAutoUploadSubsystem::OnPassTimer()
 		{
 			continue;
 		}
+		// The player's game sends its "items you already carry" switch about a second after the world is ready. Until then
+		// nothing moves (arrivals are remembered): with the switch off, a first pass would upload what they carry.
+		if (bAllowed && Pair.Key.IsValid() && !FindExistingItems(Pair.Key.Get()))
+		{
+			continue;
+		}
 		Runtime.bDirty = false;
 		if (bAllowed && Pair.Key.IsValid())
 		{
@@ -650,8 +675,12 @@ void AEasyDDAutoUploadSubsystem::RunPass(AFGCharacterPlayer* Character, FRuntime
 	{
 		return;
 	}
-	const bool* ExistingSetting = ExistingItemsByUser.Find(Runtime.UserId);
-	const bool bExistingItems = !ExistingSetting || *ExistingSetting;
+	const bool* ExistingSetting = FindExistingItems(Character);
+	if (!ExistingSetting)
+	{
+		return; // OnPassTimer waits for it
+	}
+	const bool bExistingItems = *ExistingSetting;
 	if (!bExistingItems && Runtime.Arrivals.Num() == 0)
 	{
 		return;
@@ -773,7 +802,14 @@ void AEasyDDAutoUploadSubsystem::DescribeStatus(TArray<FString>& OutLines) const
 		IsHostAllowing() ? TEXT("allowed") : TEXT("turned off"), Records.Num(), ItemsMoved, Passes));
 	for (const FEasyDDAutoUploadRecord& Record : Records)
 	{
-		const bool* Existing = ExistingItemsByUser.Find(Record.UserId);
+		const bool* Existing = nullptr;
+		for (const TPair<TWeakObjectPtr<AFGCharacterPlayer>, FRuntime>& Pair : Runtimes)
+		{
+			if (Pair.Value.UserId == Record.UserId)
+			{
+				Existing = FindExistingItems(Pair.Key.Get());
+			}
+		}
 		OutLines.Add(FString::Printf(TEXT("    %s: %s, %s, %d listed, never list = the %d defaults +%d -%d, %d keep amount(s)%s"),
 			Record.LastKnownName.IsEmpty() ? TEXT("(unnamed)") : *Record.LastKnownName, Record.Settings.bEnabled ? TEXT("on") : TEXT("off"),
 			Record.Settings.Mode == EEasyDDAutoUploadMode::OnlyListed ? TEXT("only listed") : TEXT("everything except protected"),

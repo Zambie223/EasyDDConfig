@@ -8,6 +8,7 @@
 
 class AFGCharacterPlayer;
 class AFGPlayerController;
+class APlayerController;
 class UFGInventoryComponent;
 class UFGItemDescriptor;
 
@@ -120,6 +121,8 @@ private:
 	 *  (a mod's loot-only medicine, for example) aren't among the defaults; they are protected by kind unless removed. */
 	bool IsNever(const TSet<UClass*>& Never, const TSet<UClass*>& Removed, UClass* ItemClass) const;
 	void MarkDirty(const FString& UserId);
+	/** This player's "items you already carry" switch; null until their game has sent it. */
+	const bool* FindExistingItems(const AFGCharacterPlayer* Character) const;
 	/** Keep amounts never exceed what the main inventory holds (they shrink as the player uses the items). */
 	static void ClampKeep(FEasyDDAutoUploadRecord& Record, UClass* ItemClass, int32 CountInMain);
 
@@ -136,8 +139,12 @@ private:
 	TMap<FString, FEasyDDAutoUploadSettings> Staged;
 
 	TMap<TWeakObjectPtr<AFGCharacterPlayer>, FRuntime> Runtimes;
-	/** The client's "Auto-upload existing items" Mod Options switch, per user ID; sent by each client (default on). */
-	TMap<FString, bool> ExistingItemsByUser;
+	/**
+	 * The client's "Auto-upload items you already carry" Mod Options switch, per connection; each client sends it. Missing
+	 * until then, and nothing moves for that player while it is. Not per user ID: that can arrive or change a little later,
+	 * and a value from an earlier visit may be out of date.
+	 */
+	TMap<TWeakObjectPtr<APlayerController>, bool> ExistingItemsByPlayer;
 
 	/** Built once per world, on first use (again later if the game had no recipes yet). Never saved. */
 	UPROPERTY(Transient)
