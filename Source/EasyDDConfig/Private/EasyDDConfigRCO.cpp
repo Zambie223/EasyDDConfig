@@ -2,6 +2,7 @@
 #include "EasyDDLayoutGuard.h"
 
 #include "EasyDDAdminSync.h"
+#include "EasyDDAutoUploadSubsystem.h"
 #include "EasyDDConfigLog.h"
 #include "EasyDDConfigSubsystem.h"
 #include "Engine/World.h"
@@ -9,6 +10,7 @@
 #include "FGPlayerController.h"
 #include "GameFramework/PlayerState.h"
 #include "Net/UnrealNetwork.h"
+#include "Resources/FGItemDescriptor.h"
 #include "Server/FGDSAuthenticationTypes.h"
 
 void UEasyDDConfigRCO::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const
@@ -73,4 +75,138 @@ void UEasyDDConfigRCO::Client_ConfigResult_Implementation(const bool bAccepted, 
 		Line.MessageText = FText::FromString(bAccepted ? FString::Printf(TEXT("Server: %s"), *Message) : Message);
 		Chat->AddChatMessageToReceived(Line);
 	}
+}
+
+// ------------------------------------------------------------------ auto-upload
+
+namespace EasyDD::RcoDetail // named, not anonymous: unity builds merge files
+{
+	/** Calls Send with at most MaxEntriesPerMessage entries at a time. */
+	template <class T, class F>
+	void SendInParts(const TArray<T>& All, F&& Send)
+	{
+		for (int32 Start = 0; Start < All.Num(); Start += FEasyDDAutoUploadSettings::MaxEntriesPerMessage)
+		{
+			const int32 Count = FMath::Min(FEasyDDAutoUploadSettings::MaxEntriesPerMessage, All.Num() - Start);
+			Send(TArray<T>(All.GetData() + Start, Count));
+		}
+	}
+}
+
+bool UEasyDDConfigRCO::SendAutoUploadSettings(const FEasyDDAutoUploadSettings& Wanted)
+{
+	if (!bHasAutoUploadState)
+	{
+		return false;
+	}
+	Server_AutoUploadBegin();
+	for (const EEasyDDAutoUploadList List : {EEasyDDAutoUploadList::Auto, EEasyDDAutoUploadList::Never})
+	{
+		const TArray<TSubclassOf<UFGItemDescriptor>>& Now = AutoUploadState.List(List);
+		const TArray<TSubclassOf<UFGItemDescriptor>>& New = Wanted.List(List);
+		const TSet<TSubclassOf<UFGItemDescriptor>> NowSet(Now);
+		const TSet<TSubclassOf<UFGItemDescriptor>> NewSet(New);
+		EasyDD::RcoDetail::SendInParts(NowSet.Difference(NewSet).Array(), [&](const TArray<TSubclassOf<UFGItemDescriptor>>& Part) { Server_AutoUploadChange(List, false, Part); });
+		EasyDD::RcoDetail::SendInParts(NewSet.Difference(NowSet).Array(), [&](const TArray<TSubclassOf<UFGItemDescriptor>>& Part) { Server_AutoUploadChange(List, true, Part); });
+	}
+	Server_AutoUploadCommit(Wanted.bEnabled, Wanted.Mode);
+	return true;
+}
+
+void UEasyDDConfigRCO::SendAutoUploadStateToClient(const FEasyDDAutoUploadSettings& Settings, const TArray<FEasyDDKeepAmount>& Keep)
+{
+	Client_AutoUploadStateBegin(Settings.bEnabled, Settings.Mode);
+	// The defaults too, so the client's Reset to defaults gives exactly the server's list.
+	for (const EEasyDDAutoUploadList List : {EEasyDDAutoUploadList::Auto, EEasyDDAutoUploadList::Never, EEasyDDAutoUploadList::Defaults})
+	{
+		EasyDD::RcoDetail::SendInParts(Settings.List(List), [&](const TArray<TSubclassOf<UFGItemDescriptor>>& Part) { Client_AutoUploadStateItems(List, Part); });
+	}
+	EasyDD::RcoDetail::SendInParts(Keep, [&](const TArray<FEasyDDKeepAmount>& Part) { Client_AutoUploadStateKeep(Part); });
+	Client_AutoUploadStateEnd();
+}
+
+void UEasyDDConfigRCO::Server_AutoUploadBegin_Implementation()
+{
+	if (AEasyDDAutoUploadSubsystem* Subsystem = AEasyDDAutoUploadSubsystem::Get(GetWorld()))
+	{
+		Subsystem->BeginEdit(GetOwnerPlayerController());
+	}
+}
+
+bool UEasyDDConfigRCO::Server_AutoUploadChange_Validate(const EEasyDDAutoUploadList List, bool, const TArray<TSubclassOf<UFGItemDescriptor>>& Items)
+{
+	// Our own client never exceeds these; entries that aren't items are dropped one by one when staged.
+	return (List == EEasyDDAutoUploadList::Auto || List == EEasyDDAutoUploadList::Never) && Items.Num() <= FEasyDDAutoUploadSettings::MaxEntriesPerMessage;
+}
+
+void UEasyDDConfigRCO::Server_AutoUploadChange_Implementation(const EEasyDDAutoUploadList List, const bool bAdd, const TArray<TSubclassOf<UFGItemDescriptor>>& Items)
+{
+	if (AEasyDDAutoUploadSubsystem* Subsystem = AEasyDDAutoUploadSubsystem::Get(GetWorld()))
+	{
+		Subsystem->StageChange(GetOwnerPlayerController(), List, bAdd, Items);
+	}
+}
+
+void UEasyDDConfigRCO::Server_AutoUploadCommit_Implementation(const bool bEnabled, const EEasyDDAutoUploadMode Mode)
+{
+	if (AEasyDDAutoUploadSubsystem* Subsystem = AEasyDDAutoUploadSubsystem::Get(GetWorld()))
+	{
+		Subsystem->CommitEdit(GetOwnerPlayerController(), bEnabled, Mode);
+	}
+}
+
+void UEasyDDConfigRCO::Server_SetAutoUploadExistingItems_Implementation(const bool bExistingItems)
+{
+	if (AEasyDDAutoUploadSubsystem* Subsystem = AEasyDDAutoUploadSubsystem::Get(GetWorld()))
+	{
+		Subsystem->SetPlayerExistingItems(GetOwnerPlayerController(), bExistingItems);
+	}
+}
+
+void UEasyDDConfigRCO::Server_ClearAutoUploadKeep_Implementation()
+{
+	if (AEasyDDAutoUploadSubsystem* Subsystem = AEasyDDAutoUploadSubsystem::Get(GetWorld()))
+	{
+		Subsystem->ClearKeepAmounts(GetOwnerPlayerController());
+	}
+}
+
+void UEasyDDConfigRCO::Server_RequestAutoUploadState_Implementation()
+{
+	if (AEasyDDAutoUploadSubsystem* Subsystem = AEasyDDAutoUploadSubsystem::Get(GetWorld()))
+	{
+		Subsystem->SendStateTo(GetOwnerPlayerController());
+	}
+}
+
+void UEasyDDConfigRCO::Client_AutoUploadStateBegin_Implementation(const bool bEnabled, const EEasyDDAutoUploadMode Mode)
+{
+	IncomingState = FEasyDDAutoUploadSettings();
+	IncomingState.bEnabled = bEnabled;
+	IncomingState.Mode = Mode;
+	IncomingKeep.Reset();
+}
+
+void UEasyDDConfigRCO::Client_AutoUploadStateItems_Implementation(const EEasyDDAutoUploadList List, const TArray<TSubclassOf<UFGItemDescriptor>>& Items)
+{
+	for (const TSubclassOf<UFGItemDescriptor>& Item : Items)
+	{
+		if (Item && IncomingState.List(List).Num() < FEasyDDAutoUploadSettings::MaxListEntries) // an item this client doesn't know arrives null
+		{
+			IncomingState.List(List).AddUnique(Item);
+		}
+	}
+}
+
+void UEasyDDConfigRCO::Client_AutoUploadStateKeep_Implementation(const TArray<FEasyDDKeepAmount>& Keep)
+{
+	IncomingKeep.Append(Keep);
+}
+
+void UEasyDDConfigRCO::Client_AutoUploadStateEnd_Implementation()
+{
+	AutoUploadState = MoveTemp(IncomingState);
+	AutoUploadKeep = MoveTemp(IncomingKeep);
+	bHasAutoUploadState = true;
+	OnAutoUploadState.Broadcast();
 }

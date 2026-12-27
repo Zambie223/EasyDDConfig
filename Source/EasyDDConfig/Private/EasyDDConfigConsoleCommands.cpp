@@ -32,14 +32,15 @@ namespace
 
 	FAutoConsoleCommandWithWorldArgsAndOutputDevice GSetCommand(
 		TEXT("EasyDD.Set"),
-		TEXT("EasyDD.Set <UploadSpeedMultiplier|StackLimitMultiplier|AllowExtremeMultipliers|BatchDepotNetworkUpdates|AllowAdminMenuChanges> <Value> - changes and saves a setting on the host or server."),
+		TEXT("EasyDD.Set <UploadSpeedMultiplier|StackLimitMultiplier|ExtraUploadSlots|AllowExtremeMultipliers|BatchDepotNetworkUpdates|AllowAutoUpload|AutoUploadExistingItems|AllowAdminMenuChanges> <Value> - changes and saves a setting on the host or server."),
 		FConsoleCommandWithWorldArgsAndOutputDeviceDelegate::CreateLambda([](const TArray<FString>& Args, UWorld* World, FOutputDevice& Ar)
 		{
 			if (Args.Num() != 2)
 			{
-				Ar.Logf(TEXT("Usage: EasyDD.Set <%s|%s> <number>, or EasyDD.Set <%s|%s|%s> <true|false>"),
-					EasyDD::KeyUploadSpeedMultiplier, EasyDD::KeyStackLimitMultiplier,
-					EasyDD::KeyAllowExtremeMultipliers, EasyDD::KeyBatchDepotNetworkUpdates, EasyDD::KeyAllowAdminMenuChanges);
+				Ar.Logf(TEXT("Usage: EasyDD.Set <%s|%s> <number>, EasyDD.Set %s <whole number>, or EasyDD.Set <%s|%s|%s|%s|%s> <true|false>"),
+					EasyDD::KeyUploadSpeedMultiplier, EasyDD::KeyStackLimitMultiplier, EasyDD::KeyExtraUploadSlots,
+					EasyDD::KeyAllowExtremeMultipliers, EasyDD::KeyBatchDepotNetworkUpdates,
+					EasyDD::KeyAllowAutoUpload, EasyDD::KeyAutoUploadExistingItems, EasyDD::KeyAllowAdminMenuChanges);
 				return;
 			}
 			FString Message;

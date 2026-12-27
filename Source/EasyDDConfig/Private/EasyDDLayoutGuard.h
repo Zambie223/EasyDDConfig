@@ -35,6 +35,9 @@ namespace EasyDD::Layout
 	/** UFGRemoteCallObject, the base of the mod's admin-sync RCO class. If false, admin menu sync is off. */
 	bool RemoteCallObjectMatches();
 
+	/** AController and APawn, whose player state is read inline. Checked once; if false, extra slots and auto-upload are off. */
+	bool PlayerTypesMatch();
+
 	/**
 	 * AActor (the base of the mod's subsystem, through SML's AModSubsystem) and UWorld (read inline throughout: time,
 	 * timers, net mode). If false, the mod doesn't start at all.

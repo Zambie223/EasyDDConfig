@@ -42,6 +42,13 @@ public:
 	/** Reads this machine's AllowAdminMenuChanges switch (true if missing). Only a dedicated server's value matters. */
 	static bool ReadAllowAdminMenuChanges(const UWorld* World);
 
+	/** Reads this machine's AllowAutoUpload switch (true if missing). Only the host's or server's value matters. */
+	static bool ReadAllowAutoUpload(const UWorld* World);
+	/** Reads this machine's AutoUploadExistingItems switch (true if missing). It is the player's own setting. */
+	static bool ReadAutoUploadExistingItems(const UWorld* World);
+	/** Whether the host allows auto-upload, on any machine. */
+	bool IsAutoUploadAllowed() const { return bServerAllowsAutoUpload; }
+
 	/** Writes vanilla, configured, written and effective values to the output device. */
 	void DescribeStatus(FOutputDevice& Ar) const;
 
@@ -67,6 +74,17 @@ private:
 	bool ReadExtremeSetting() const;
 	/** Hands the batching switch to the network batcher and the extreme switch to the upload top-up. */
 	void ApplySwitchSettings() const;
+	/** Reads ExtraUploadSlots, clamped to 0..20 (0..250 with extreme multipliers). 0 if missing. */
+	int32 ReadExtraUploadSlots(bool bLogWarnings = true) const;
+	/** Writes the upload slot base (vanilla + extra) into UFGPlayerSettings, then brings every player's slot count to it. */
+	void ApplyUploadSlotsServer(const TCHAR* Reason, bool bLogWarnings = true);
+	/**
+	 * Grows or shrinks every player's upload slots (offline players' characters too) to the game's total: research plus
+	 * the base this mod wrote. Shrinking never deletes items: items in the removed slots move to the remaining upload
+	 * slots, then to the main inventory, and slots that still hold items stay until they are empty (retried by the watchdog).
+	 * Only counts this mod reached in this save are shrunk; slots from anything else are left alone.
+	 */
+	void SyncPlayerUploadSlots(const TCHAR* Reason);
 	void BindServerDelegates();
 	void UnbindServerDelegates();
 	void OnNextTickAfterBeginPlay();
@@ -79,6 +97,9 @@ private:
 
 	UFUNCTION()
 	void OnStackLimitResearched();
+
+	/** Every machine with a local player: tells the server this player's AutoUploadExistingItems, once and on every change. */
+	void OnLocalPreferenceCheck();
 
 	/** Copies this server's own config values into the replicated ServerConfig* fields (for admins' menus). */
 	void UpdateReplicatedConfig();
@@ -111,6 +132,11 @@ private:
 	bool bServerConfigBatching = true;
 	UPROPERTY(ReplicatedUsing = OnRep_ServerConfig)
 	bool bServerConfigExtreme = false;
+	UPROPERTY(ReplicatedUsing = OnRep_ServerConfig)
+	int32 ServerConfigExtraSlots = 0;
+	/** The host's AllowAutoUpload; not only for admins' menus: every client shows it. */
+	UPROPERTY(ReplicatedUsing = OnRep_ServerConfig)
+	bool bServerAllowsAutoUpload = true;
 	/** True on a dedicated server whose AllowAdminMenuChanges is on. */
 	UPROPERTY(ReplicatedUsing = OnRep_ServerConfig)
 	bool bServerAllowsAdminMenu = false;
@@ -145,12 +171,29 @@ private:
 	UPROPERTY(Replicated)
 	int32 AppliedResearchStackBonus = 0;
 
+	/** UFGPlayerSettings::mDefaultUploadSlots written by the server (vanilla base + extra). -1 until the server applied (the vanilla base is 0). */
+	UPROPERTY(ReplicatedUsing = OnRep_AppliedValues)
+	int32 AppliedDefaultUploadSlots = -1;
+
+	/** Sanitized ExtraUploadSlots in effect on the server, for display. */
+	UPROPERTY(Replicated)
+	int32 AppliedExtraUploadSlots = 0;
+
+	/** True once this instance wrote mDefaultUploadSlots, so EndPlay knows to restore it. */
+	bool bWroteUploadSlots = false;
+
+	/** Server: players whose slot shrink is waiting for items to leave the removed slots, with the size last logged (logs once per change). */
+	TMap<TWeakObjectPtr<AActor>, int32> PendingShrinkLogged;
+
 	TWeakObjectPtr<UConfigPropertySection> BoundConfigSection;
 	TWeakObjectPtr<AFGUnlockSubsystem> BoundUnlockSubsystem;
 
 	FTimerHandle DebounceTimer;
 	FTimerHandle WatchdogTimer;
 	FTimerHandle ClientStatusTimer;
+	FTimerHandle PreferenceTimer;
+	/** AutoUploadExistingItems as last sent to the server: -1 not sent yet. */
+	int32 SentExistingItems = -1;
 
 	/** True once this instance wrote to the settings defaults, so EndPlay knows to restore them. */
 	bool bWroteSettings = false;

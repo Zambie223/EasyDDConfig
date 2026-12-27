@@ -46,11 +46,52 @@ PROPERTIES = [
         "max": 100000.0,
     },
     {
+        # The spinbox allows the extreme maximum; the mod clamps to 20 unless "Allow extreme multipliers" is on
+        # (EasyDDConfigMath.h: MaxExtraUploadSlots / MaxExtraUploadSlotsExtreme).
+        "key": "ExtraUploadSlots",
+        "type": "int",
+        "display_name": "Extra upload slots",
+        "tooltip": (
+            "Adds upload-to-depot slots to every player's inventory, on top of the ones research gives (5 with all research).\n"
+            "More slots make a longer queue, not faster uploads; for speed, use the upload speed multiplier.\n"
+            "0 = vanilla. Up to 20, or up to 250 with \"Allow extreme multipliers\" on. They appear once research gave you upload slots.\n"
+            "Lowering it never deletes items: items in the removed slots move to your other upload slots or your inventory,\n"
+            "and a slot that still holds items stays until it is empty.\n"
+            "The slots are saved with each character and stay if you remove the mod. To remove them first, set this to 0, load\n"
+            "the save, then save it again before uninstalling.\n" + HOST_NOTE
+        ),
+        "default": 0,
+        "min": 0,
+        "max": 250,
+    },
+    {
+        "key": "AutoUploadExistingItems",
+        "type": "bool",
+        "display_name": "Auto-upload items you already carry",
+        "tooltip": (
+            "On: listed items in your inventory move to the upload slots whenever one is free.\n"
+            "Off: only items you pick up are moved, and only if a slot is free at that moment.\n"
+            "This one is your own setting, even in multiplayer."
+        ),
+        "default": True,
+    },
+    {
+        "key": "AllowAutoUpload",
+        "type": "bool",
+        "display_name": "Allow auto-upload",
+        "tooltip": (
+            "Lets players have chosen items moved to their upload slots automatically. Every player sets their own list, and it\n"
+            "does nothing until they turn it on. Turn this off to stop auto-upload for everyone in this game; lists are kept.\n" + HOST_NOTE
+        ),
+        "default": True,
+    },
+    {
         "key": "AllowExtremeMultipliers",
         "type": "bool",
         "display_name": "Allow extreme multipliers (RISKY)",
         "tooltip": (
-            "Raises the limits of the two multipliers above from x20 (upload speed) and x100 (stacks) to x10,000 and x100,000.\n"
+            "Raises the limits of the two multipliers above from x20 (upload speed) and x100 (stacks) to x10,000 and x100,000,\n"
+            "and the extra upload slots from 20 to 250.\n"
             "The game's technical limits still apply on top: the depot can't hold more of one item than the game can count\n"
             "(the stack multiplier's tooltip shows that limit while this is on). Uploads are limited only by what is in each\n"
             "uploader and the room left in the depot, and by how much your PC or server can process: if the game can't keep\n"
@@ -145,6 +186,7 @@ def main():
     section_cls = load_sml_class("BP_ConfigPropertySection")
     property_classes = {
         "float": load_sml_class("BP_ConfigPropertyFloat"),
+        "int": load_sml_class("BP_ConfigPropertyInteger"),
         "bool": load_sml_class("BP_ConfigPropertyBool"),
     }
 
@@ -166,6 +208,10 @@ def main():
             prop.set_editor_property("widget_type", unreal.CP_FloatWidgetType.CPF_SPINBOX)
             prop.set_editor_property("min_value", spec["min"])
             prop.set_editor_property("max_value", spec["max"])
+        elif kind == "int":
+            prop.set_editor_property("widget_type", unreal.CP_IntegerWidgetType.CPI_SPINBOX)
+            prop.set_editor_property("min_value", spec["min"])
+            prop.set_editor_property("max_value", spec["max"])
         prop.set_editor_property("requires_world_reload", False)
         prop.set_editor_property("hidden", spec.get("hidden", False))
         section_properties[spec["key"]] = prop
@@ -178,7 +224,7 @@ def main():
     config_id.set_editor_property("config_category", "")
     cdo.set_editor_property("config_id", config_id)
     cdo.set_editor_property("display_name", "Easy DD Config")
-    cdo.set_editor_property("description", "Dimensional Depot upload speed and stack limit (1.0 = vanilla), and network batching for multiplayer.")
+    cdo.set_editor_property("description", "Dimensional Depot upload speed and stack limit (1.0 = vanilla), extra upload slots, auto-upload, and network batching for multiplayer.")
     cdo.set_editor_property("root_section", root)
 
     if not unreal.EditorAssetLibrary.save_loaded_asset(blueprint, False):

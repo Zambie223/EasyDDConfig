@@ -1,9 +1,11 @@
 #include "EasyDDConfigSubsystem.h"
 
+#include "EasyDDAutoUploadSubsystem.h"
 #include "EasyDDConfigConstants.h"
 #include "EasyDDConfigLog.h"
 #include "EasyDDConfigMath.h"
 #include "EasyDDConfigRCO.h"
+#include "EasyDDInventory.h"
 #include "EasyDDLayoutGuard.h"
 #include "EasyDDNetworkBatcher.h"
 #include "EasyDDUploadBooster.h"
@@ -13,6 +15,7 @@
 #include "Configuration/ModConfiguration.h"
 #include "Configuration/Properties/ConfigPropertyBool.h"
 #include "Configuration/Properties/ConfigPropertyFloat.h"
+#include "Configuration/Properties/ConfigPropertyInteger.h"
 #include "Configuration/Properties/ConfigPropertySection.h"
 #include "Dom/JsonObject.h"
 #include "Engine/GameInstance.h"
@@ -20,9 +23,13 @@
 #include "EngineUtils.h"
 #include "FGCentralStorageSettings.h"
 #include "FGCentralStorageSubsystem.h"
+#include "FGCharacterPlayer.h"
 #include "FGChatManager.h"
+#include "FGInventoryComponent.h"
 #include "FGPlayerController.h"
+#include "FGPlayerSettings.h"
 #include "FGUnlockSubsystem.h"
+#include "GameFramework/PlayerState.h"
 #include "Server/FGDSAuthenticationTypes.h"
 #include "Resources/FGItemDescriptor.h"
 #include "UObject/UObjectIterator.h"
@@ -119,6 +126,57 @@ namespace
 		// mMaxTimeToUploadPercentageDecrease is never written by this mod.
 	}
 
+	/**
+	 * Extra upload slots write UFGPlayerSettings::mDefaultUploadSlots directly and move inventory stacks, so both layouts
+	 * are compiled in. If either differs, extra upload slots stay off (the rest of the mod is unaffected). Checked once.
+	 */
+	bool UploadSlotsLayoutMatches()
+	{
+		static const bool bMatches =
+			EasyDD::Layout::Matches(UFGPlayerSettings::StaticClass(), sizeof(UFGPlayerSettings),
+				{ EASYDD_FIELD(UFGPlayerSettings, mDefaultUploadSlots) }, TEXT("Extra upload slots"))
+			&& EasyDD::Layout::PlayerTypesMatch()
+			&& EasyDD::Inventory::TypesMatch();
+		return bMatches;
+	}
+
+	/** The game's own upload slot base (0 in 1.2.5.1; research adds the 5 slots), captured once per process before any write. */
+	struct FVanillaSlots
+	{
+		bool bCaptured = false;
+		int32 Base = 0;
+	};
+	FVanillaSlots GVanillaSlots;
+
+	bool CaptureVanillaSlotsOnce()
+	{
+		if (!UploadSlotsLayoutMatches())
+		{
+			return false;
+		}
+		if (!GVanillaSlots.bCaptured)
+		{
+			GVanillaSlots.Base = FMath::Max(GetMutableDefault<UFGPlayerSettings>()->mDefaultUploadSlots, 0);
+			GVanillaSlots.bCaptured = true;
+			UE_LOG(LogEasyDDConfig, Log, TEXT("Captured vanilla upload slot base: %d (research adds its slots on top)"), GVanillaSlots.Base);
+		}
+		return true;
+	}
+
+	void RestoreVanillaSlots()
+	{
+		if (GVanillaSlots.bCaptured && UploadSlotsLayoutMatches())
+		{
+			GetMutableDefault<UFGPlayerSettings>()->mDefaultUploadSlots = GVanillaSlots.Base;
+		}
+	}
+
+	FString SlotOwnerLabel(const AFGCharacterPlayer* Player)
+	{
+		const APlayerState* State = Player ? Player->GetPlayerState() : nullptr;
+		return State ? State->GetPlayerName() : (Player ? FString::Printf(TEXT("%s (offline)"), *Player->GetName()) : FString(TEXT("?")));
+	}
+
 	const TCHAR* NetModeName(const UWorld* World)
 	{
 		if (!World)
@@ -165,6 +223,16 @@ namespace
 		return Cast<UConfigPropertyBool>(FindProperty(Section, Key, OutCanonicalKey));
 	}
 
+	UConfigPropertyInteger* FindIntProperty(UConfigPropertySection* Section, const FString& Key, FString* OutCanonicalKey = nullptr)
+	{
+		return Cast<UConfigPropertyInteger>(FindProperty(Section, Key, OutCanonicalKey));
+	}
+
+	bool IsIntKey(const FString& Key)
+	{
+		return Key.Equals(EasyDD::KeyExtraUploadSlots, ESearchCase::IgnoreCase);
+	}
+
 	bool IsFloatKey(const FString& Key)
 	{
 		return Key.Equals(EasyDD::KeyUploadSpeedMultiplier, ESearchCase::IgnoreCase)
@@ -175,6 +243,8 @@ namespace
 	{
 		return Key.Equals(EasyDD::KeyBatchDepotNetworkUpdates, ESearchCase::IgnoreCase)
 			|| Key.Equals(EasyDD::KeyAllowExtremeMultipliers, ESearchCase::IgnoreCase)
+			|| Key.Equals(EasyDD::KeyAllowAutoUpload, ESearchCase::IgnoreCase)
+			|| Key.Equals(EasyDD::KeyAutoUploadExistingItems, ESearchCase::IgnoreCase)
 			|| Key.Equals(EasyDD::KeyAllowAdminMenuChanges, ESearchCase::IgnoreCase);
 	}
 
@@ -243,6 +313,10 @@ void AEasyDDConfigSubsystem::GetLifetimeReplicatedProps(TArray<FLifetimeProperty
 	DOREPLIFETIME_CONDITION_NOTIFY(AEasyDDConfigSubsystem, AppliedUploadMultiplier, COND_None, REPNOTIFY_Always);
 	DOREPLIFETIME_CONDITION_NOTIFY(AEasyDDConfigSubsystem, AppliedStackMultiplier, COND_None, REPNOTIFY_Always);
 	DOREPLIFETIME(AEasyDDConfigSubsystem, AppliedResearchStackBonus);
+	DOREPLIFETIME_CONDITION_NOTIFY(AEasyDDConfigSubsystem, AppliedDefaultUploadSlots, COND_None, REPNOTIFY_Always);
+	DOREPLIFETIME(AEasyDDConfigSubsystem, AppliedExtraUploadSlots);
+	DOREPLIFETIME(AEasyDDConfigSubsystem, ServerConfigExtraSlots);
+	DOREPLIFETIME(AEasyDDConfigSubsystem, bServerAllowsAutoUpload);
 	DOREPLIFETIME(AEasyDDConfigSubsystem, ServerConfigUpload);
 	DOREPLIFETIME(AEasyDDConfigSubsystem, ServerConfigStack);
 	DOREPLIFETIME(AEasyDDConfigSubsystem, bServerConfigBatching);
@@ -278,6 +352,11 @@ void AEasyDDConfigSubsystem::Init()
 void AEasyDDConfigSubsystem::BeginPlay()
 {
 	Super::BeginPlay();
+
+	if (GetWorld() && GetWorld()->GetNetMode() != NM_DedicatedServer && EasyDD::Layout::PlayerTypesMatch())
+	{
+		GetWorldTimerManager().SetTimer(PreferenceTimer, this, &AEasyDDConfigSubsystem::OnLocalPreferenceCheck, 1.0f, true);
+	}
 
 	if (HasAuthority())
 	{
@@ -322,6 +401,13 @@ void AEasyDDConfigSubsystem::EndPlay(const EEndPlayReason::Type EndPlayReason)
 		bWroteSettings = false;
 		UE_LOG(LogEasyDDConfig, Log, TEXT("World ending; restored vanilla depot settings"));
 	}
+	if (bWroteUploadSlots)
+	{
+		// Only the setting: the slot counts are saved with each character, and the game never shrinks them.
+		RestoreVanillaSlots();
+		bWroteUploadSlots = false;
+	}
+	PendingShrinkLogged.Reset();
 	Super::EndPlay(EndPlayReason);
 }
 
@@ -450,6 +536,7 @@ void AEasyDDConfigSubsystem::ApplyServer(const TCHAR* Reason)
 	}
 	ApplySwitchSettings();
 	UpdateReplicatedConfig();
+	ApplyUploadSlotsServer(Reason); // independent of the depot settings below, and of their layout check
 	CaptureVanillaOnce();
 	if (!GVanilla.Values.IsValid())
 	{
@@ -493,6 +580,187 @@ void AEasyDDConfigSubsystem::ApplyServer(const TCHAR* Reason)
 		Reason, UploadMultiplier, Settings->mDefaultTimeToUpload, ItemsPerMinute(Settings->mDefaultTimeToUpload),
 		StackMultiplier, Settings->mDefaultItemStackLimit, ResearchBonus, Settings->mDefaultItemStackLimit + ResearchBonus, TotalStackCap,
 		bExtreme ? TEXT("; extreme multipliers allowed") : TEXT(""));
+}
+
+int32 AEasyDDConfigSubsystem::ReadExtraUploadSlots(const bool bLogWarnings) const
+{
+	const UConfigPropertyInteger* Property = FindIntProperty(GetConfigRootSection(GetWorld()), EasyDD::KeyExtraUploadSlots);
+	if (!Property)
+	{
+		return 0;
+	}
+	const bool bExtreme = ReadExtremeSetting();
+	const int32 Max = MaxExtraSlotsFor(bExtreme);
+	const int32 Sanitized = FMath::Clamp(Property->Value, 0, Max);
+	if (bLogWarnings && Sanitized != Property->Value)
+	{
+		UE_LOG(LogEasyDDConfig, Warning, TEXT("%s = %d is outside 0-%d%s; using %d"), EasyDD::KeyExtraUploadSlots, Property->Value, Max,
+			bExtreme ? TEXT("") : TEXT(" (Allow extreme multipliers is off)"), Sanitized);
+	}
+	return Sanitized;
+}
+
+void AEasyDDConfigSubsystem::ApplyUploadSlotsServer(const TCHAR* Reason, const bool bLogWarnings)
+{
+	if (!HasAuthority() || !CaptureVanillaSlotsOnce())
+	{
+		return;
+	}
+	UFGPlayerSettings* PlayerSettings = GetMutableDefault<UFGPlayerSettings>();
+	const AFGUnlockSubsystem* Unlock = AFGUnlockSubsystem::Get(GetWorld());
+	// Extra slots come on top of researched ones: without any, a player would get upload slots before unlocking the depot.
+	// The game's total is the base currently written plus the researched slots. Re-checked by the watchdog.
+	const bool bResearched = Unlock && Unlock->GetCentralStorageNumUploadSlots() - PlayerSettings->mDefaultUploadSlots > 0;
+	const int32 Extra = bResearched ? ReadExtraUploadSlots(bLogWarnings) : 0;
+	const int32 Base = GVanillaSlots.Base + Extra;
+	const bool bChanged = PlayerSettings->mDefaultUploadSlots != Base || AppliedDefaultUploadSlots != Base;
+	PlayerSettings->mDefaultUploadSlots = Base;
+	bWroteUploadSlots = true;
+	AppliedDefaultUploadSlots = Base;
+	AppliedExtraUploadSlots = Extra;
+	if (bChanged)
+	{
+		ForceNetUpdate();
+		UE_LOG(LogEasyDDConfig, Log, TEXT("Upload slots (%s): extra %d -> base %d (vanilla %d); with research %d per player%s"),
+			Reason, Extra, Base, GVanillaSlots.Base, Unlock ? Unlock->GetCentralStorageNumUploadSlots() : -1,
+			// At a save load research is read before it is loaded (dev6_restart: Init sees 0, the research handler applies
+			// the extra slots ~2 s later), so the message must not claim the save has none.
+			bResearched ? TEXT("") : TEXT("; no researched upload slots seen yet (or the save is still loading), so extra slots wait"));
+	}
+	SyncPlayerUploadSlots(Reason);
+}
+
+void AEasyDDConfigSubsystem::SyncPlayerUploadSlots(const TCHAR* Reason)
+{
+	UWorld* World = GetWorld();
+	const AFGUnlockSubsystem* Unlock = AFGUnlockSubsystem::Get(World);
+	if (!HasAuthority() || !World || !Unlock || !bWroteUploadSlots || !UploadSlotsLayoutMatches())
+	{
+		return;
+	}
+	// The game's total: research plus mDefaultUploadSlots (written above). Read live so a research unlock counts at once.
+	const int32 Target = Unlock->GetCentralStorageNumUploadSlots();
+	if (Target <= 0)
+	{
+		return; // nothing researched (or research not readable yet): never shrink anyone to zero
+	}
+	// The largest count this mod reached in this save (saved with it). Bigger inventories got their slots from something else.
+	AEasyDDAutoUploadSubsystem* Saved = AEasyDDAutoUploadSubsystem::Get(World);
+	if (Saved && AppliedExtraUploadSlots > 0)
+	{
+		Saved->NoteUploadSlotTotal(Target);
+	}
+	const int32 OwnMaximum = Saved ? Saved->GetLargestUploadSlotTotal() : 0;
+	for (TActorIterator<AFGCharacterPlayer> It(World); It; ++It)
+	{
+		AFGCharacterPlayer* Player = *It;
+		if (!Player || !Player->HasActorBegunPlay() || Player->IsActorBeingDestroyed())
+		{
+			continue;
+		}
+		UFGInventoryComponent* Upload = EasyDD::Inventory::PlayerUpload(Player);
+		const int32 Size = EasyDD::Inventory::NumSlots(Upload);
+		if (Size < 0 || Size == Target)
+		{
+			PendingShrinkLogged.Remove(TWeakObjectPtr<AActor>(Player));
+			continue;
+		}
+
+		if (Size < Target)
+		{
+			// The game's own handler grows the inventory to the total (it never shrinks; tested in the 0.4.0 spike).
+			UFunction* Grow = Player->FindFunction(TEXT("OnUploadSlotsUnlocked"));
+			if (Grow && Grow->ParmsSize == 0)
+			{
+				Player->ProcessEvent(Grow, nullptr);
+			}
+			const int32 After = EasyDD::Inventory::NumSlots(Upload);
+			UE_LOG(LogEasyDDConfig, Log, TEXT("Upload slots (%s): %s %d -> %d (target %d)%s"), Reason, *SlotOwnerLabel(Player), Size, After, Target,
+				After == Target ? TEXT("") : TEXT("; the game did not resize them (OnUploadSlotsUnlocked missing or changed?)"));
+			PendingShrinkLogged.Remove(TWeakObjectPtr<AActor>(Player));
+			continue;
+		}
+
+		if (Size > OwnMaximum)
+		{
+			continue; // not ours to remove
+		}
+
+		// Shrink. Resize() deletes whatever sits in the removed slots (spike S2: 8,426 plates gone), so empty them first:
+		// into the slots that stay (they keep uploading), then into the main inventory.
+		UFGInventoryComponent* Main = EasyDD::Inventory::PlayerMain(Player);
+		int32 MovedWithinUpload = 0;
+		int32 MovedToMain = 0;
+		for (int32 Index = Size - 1; Index >= Target; --Index)
+		{
+			FInventoryStack Stack;
+			if (!EasyDD::Inventory::GetStack(Upload, Index, Stack))
+			{
+				continue;
+			}
+			int32 Remaining = Stack.NumItems;
+			for (int32 To = 0; To < Target && Remaining > 0; ++To)
+			{
+				FInventoryStack Part = Stack;
+				Part.NumItems = Remaining;
+				const int32 Added = Upload->AddStackToIndex(To, Part, /*allowPartialAdd=*/true);
+				if (Added > 0)
+				{
+					Upload->RemoveFromIndex(Index, Added); // added first, removed second: a failed add can't lose anything
+					Remaining -= Added;
+					MovedWithinUpload += Added;
+				}
+			}
+			if (Remaining > 0 && Main)
+			{
+				FInventoryStack Part = Stack;
+				Part.NumItems = Remaining;
+				const int32 Added = Main->AddStack(Part, /*allowPartialAdd=*/true);
+				if (Added > 0)
+				{
+					Upload->RemoveFromIndex(Index, Added);
+					Remaining -= Added;
+					MovedToMain += Added;
+				}
+			}
+		}
+
+		// Keep every slot up to the last one that still holds something; the rest can go.
+		int32 NewSize = Target;
+		for (int32 Index = Size - 1; Index >= Target; --Index)
+		{
+			FInventoryStack Stack;
+			if (EasyDD::Inventory::GetStack(Upload, Index, Stack))
+			{
+				NewSize = Index + 1;
+				break;
+			}
+		}
+		if (NewSize < Size)
+		{
+			Upload->Resize(NewSize);
+		}
+		const int32 After = EasyDD::Inventory::NumSlots(Upload);
+		if (MovedWithinUpload > 0 || MovedToMain > 0 || After != Size)
+		{
+			UE_LOG(LogEasyDDConfig, Log, TEXT("Upload slots (%s): %s %d -> %d (target %d); moved %d item(s) into the remaining upload slots and %d into the main inventory"),
+				Reason, *SlotOwnerLabel(Player), Size, After, Target, MovedWithinUpload, MovedToMain);
+		}
+		if (After > Target)
+		{
+			int32& Logged = PendingShrinkLogged.FindOrAdd(TWeakObjectPtr<AActor>(Player), -1);
+			if (Logged != After)
+			{
+				Logged = After;
+				UE_LOG(LogEasyDDConfig, Log, TEXT("Upload slots: %s keeps %d slot(s) above the new count of %d for now: they still hold items and the main inventory is full. They go as soon as they are empty (the items keep uploading)."),
+					*SlotOwnerLabel(Player), After - Target, Target);
+			}
+		}
+		else
+		{
+			PendingShrinkLogged.Remove(TWeakObjectPtr<AActor>(Player));
+		}
+	}
 }
 
 void AEasyDDConfigSubsystem::RefreshGameObjects() const
@@ -587,7 +855,8 @@ void AEasyDDConfigSubsystem::OnDebounceElapsed()
 			// values can still differ (e.g. 50 clamped to 20), so admins' menus get them too.
 			ApplySwitchSettings();
 			UpdateReplicatedConfig();
-			UE_LOG(LogEasyDDConfig, Verbose, TEXT("Config change event with unchanged multipliers (upload x%.1f, stacks x%.1f); nothing else to apply"), Upload, Stack);
+			ApplyUploadSlotsServer(TEXT("Config changed")); // logs and resizes only if the slot count changed
+			UE_LOG(LogEasyDDConfig, Verbose, TEXT("Config change event with unchanged multipliers (upload x%.1f, stacks x%.1f)"), Upload, Stack);
 			return;
 		}
 	}
@@ -607,6 +876,16 @@ void AEasyDDConfigSubsystem::OnWatchdog()
 	{
 		ApplyServer(TEXT("Config re-registered"));
 		return;
+	}
+	if (bWroteUploadSlots)
+	{
+		if (GetMutableDefault<UFGPlayerSettings>()->mDefaultUploadSlots != AppliedDefaultUploadSlots)
+		{
+			UE_LOG(LogEasyDDConfig, Warning, TEXT("The upload slot base was changed by something else (%d instead of %d); re-applying"),
+				GetMutableDefault<UFGPlayerSettings>()->mDefaultUploadSlots, AppliedDefaultUploadSlots);
+		}
+		// Also covers players who joined or respawned since, the first slot research, and shrinks waiting for slots to empty.
+		ApplyUploadSlotsServer(TEXT("Watchdog"), /*bLogWarnings=*/false);
 	}
 	if (!bWroteSettings)
 	{
@@ -631,6 +910,17 @@ void AEasyDDConfigSubsystem::ApplyReplicatedValuesLocally()
 	if (HasAuthority())
 	{
 		return;
+	}
+	// The slot base too, so anything on this machine that asks the game for the slot count gets the host's number.
+	if (AppliedDefaultUploadSlots >= 0 && CaptureVanillaSlotsOnce())
+	{
+		UFGPlayerSettings* PlayerSettings = GetMutableDefault<UFGPlayerSettings>();
+		if (PlayerSettings->mDefaultUploadSlots != AppliedDefaultUploadSlots)
+		{
+			PlayerSettings->mDefaultUploadSlots = AppliedDefaultUploadSlots;
+			UE_LOG(LogEasyDDConfig, Log, TEXT("Using host upload slot base %d (extra %d)"), AppliedDefaultUploadSlots, AppliedExtraUploadSlots);
+		}
+		bWroteUploadSlots = true;
 	}
 	if (!(FMath::IsFinite(AppliedDefaultTimeToUpload) && AppliedDefaultTimeToUpload > 0.0f) || AppliedDefaultItemStackLimit <= 0)
 	{
@@ -662,6 +952,37 @@ bool AEasyDDConfigSubsystem::ReadAllowAdminMenuChanges(const UWorld* World)
 	return true;
 }
 
+bool AEasyDDConfigSubsystem::ReadAllowAutoUpload(const UWorld* World)
+{
+	const UConfigPropertyBool* Allow = FindBoolProperty(GetConfigRootSection(World), EasyDD::KeyAllowAutoUpload);
+	return !Allow || Allow->Value;
+}
+
+bool AEasyDDConfigSubsystem::ReadAutoUploadExistingItems(const UWorld* World)
+{
+	const UConfigPropertyBool* Existing = FindBoolProperty(GetConfigRootSection(World), EasyDD::KeyAutoUploadExistingItems);
+	return !Existing || Existing->Value;
+}
+
+void AEasyDDConfigSubsystem::OnLocalPreferenceCheck()
+{
+	AFGPlayerController* PlayerController = GetWorld() ? Cast<AFGPlayerController>(GetWorld()->GetFirstPlayerController()) : nullptr;
+	if (!PlayerController || !PlayerController->PlayerState)
+	{
+		return;
+	}
+	const int32 Now = ReadAutoUploadExistingItems(GetWorld()) ? 1 : 0;
+	if (Now == SentExistingItems)
+	{
+		return;
+	}
+	if (UEasyDDConfigRCO* RCO = Cast<UEasyDDConfigRCO>(PlayerController->GetRemoteCallObjectOfClass(UEasyDDConfigRCO::StaticClass())))
+	{
+		RCO->Server_SetAutoUploadExistingItems(Now != 0);
+		SentExistingItems = Now;
+	}
+}
+
 void AEasyDDConfigSubsystem::UpdateReplicatedConfig()
 {
 	EasyDD::AdminSync::FValues Values;
@@ -673,6 +994,8 @@ void AEasyDDConfigSubsystem::UpdateReplicatedConfig()
 	ServerConfigStack = Values.Stack;
 	bServerConfigBatching = Values.bBatching;
 	bServerConfigExtreme = Values.bExtreme;
+	ServerConfigExtraSlots = Values.ExtraSlots;
+	bServerAllowsAutoUpload = Values.bAutoUpload;
 	bServerAllowsAdminMenu = GetWorld() && GetWorld()->GetNetMode() == NM_DedicatedServer && ReadAllowAdminMenuChanges(GetWorld());
 	bServerConfigValid = true;
 	ForceNetUpdate();
@@ -701,6 +1024,8 @@ EasyDD::AdminSync::FValues AEasyDDConfigSubsystem::GetReplicatedServerValues() c
 	Values.Stack = ServerConfigStack;
 	Values.bBatching = bServerConfigBatching;
 	Values.bExtreme = bServerConfigExtreme;
+	Values.ExtraSlots = ServerConfigExtraSlots;
+	Values.bAutoUpload = bServerAllowsAutoUpload;
 	return Values;
 }
 
@@ -878,11 +1203,39 @@ bool AEasyDDConfigSubsystem::SetConfigValue(const UWorld* World, const FString& 
 		return true;
 	}
 
+	if (IsIntKey(Key))
+	{
+		const double Number = FCString::Atod(*ValueText);
+		if (!ValueText.IsNumeric() || !FMath::IsFinite(Number) || FMath::Frac(Number) != 0.0 || FMath::Abs(Number) > 1.0e6)
+		{
+			OutMessage = FString::Printf(TEXT("Refused: %s takes a whole number."), *Key);
+			return false;
+		}
+		FString CanonicalKey;
+		UConfigPropertyInteger* Property = FindIntProperty(Root, Key, &CanonicalKey);
+		if (!Property)
+		{
+			OutMessage = FString::Printf(TEXT("Configuration '%s' or key '%s' not found."), EasyDD::ModReference, *Key);
+			return false;
+		}
+		const int32 NewValue = static_cast<int32>(Number);
+		Property->Value = NewValue;
+		Property->MarkDirty();
+		const UConfigPropertyBool* ExtremeSwitch = FindBoolProperty(Root, EasyDD::KeyAllowExtremeMultipliers);
+		const bool bExtreme = ExtremeSwitch && ExtremeSwitch->Value;
+		const int32 Max = MaxExtraSlotsFor(bExtreme);
+		const int32 Sanitized = FMath::Clamp(NewValue, 0, Max);
+		const FString Note = Sanitized == NewValue ? FString()
+			: FString::Printf(TEXT(" (will be clamped to %d%s)"), Sanitized, bExtreme || NewValue < 0 ? TEXT("") : TEXT("; set AllowExtremeMultipliers true to go up to 250"));
+		OutMessage = FString::Printf(TEXT("%s set to %d%s. Applies within a second."), *CanonicalKey, NewValue, *Note);
+		return true;
+	}
+
 	if (!IsFloatKey(Key))
 	{
-		OutMessage = FString::Printf(TEXT("Unknown key '%s'. Valid keys: %s, %s, %s, %s, %s"), *Key,
-			EasyDD::KeyUploadSpeedMultiplier, EasyDD::KeyStackLimitMultiplier, EasyDD::KeyBatchDepotNetworkUpdates, EasyDD::KeyAllowExtremeMultipliers,
-			EasyDD::KeyAllowAdminMenuChanges);
+		OutMessage = FString::Printf(TEXT("Unknown key '%s'. Valid keys: %s, %s, %s, %s, %s, %s, %s, %s"), *Key,
+			EasyDD::KeyUploadSpeedMultiplier, EasyDD::KeyStackLimitMultiplier, EasyDD::KeyExtraUploadSlots, EasyDD::KeyBatchDepotNetworkUpdates,
+			EasyDD::KeyAllowExtremeMultipliers, EasyDD::KeyAllowAutoUpload, EasyDD::KeyAutoUploadExistingItems, EasyDD::KeyAllowAdminMenuChanges);
 		return false;
 	}
 	const float NewValue = FCString::Atof(*ValueText);
@@ -967,7 +1320,17 @@ bool AEasyDDConfigSubsystem::ReloadConfigFromDisk(const UWorld* World, FString& 
 			++Updated;
 		}
 	}
-	for (const TCHAR* Key : {EasyDD::KeyBatchDepotNetworkUpdates, EasyDD::KeyAllowExtremeMultipliers, EasyDD::KeyAllowAdminMenuChanges})
+	{
+		double Number = 0.0;
+		UConfigPropertyInteger* Property = FindIntProperty(Root, EasyDD::KeyExtraUploadSlots);
+		if (Property && Json->TryGetNumberField(EasyDD::KeyExtraUploadSlots, Number) && FMath::IsFinite(Number))
+		{
+			Property->Value = static_cast<int32>(FMath::Clamp(FMath::RoundToDouble(Number), -1.0e6, 1.0e6)); // clamped to 0-20/250 when applied
+			++Updated;
+		}
+	}
+	for (const TCHAR* Key : {EasyDD::KeyBatchDepotNetworkUpdates, EasyDD::KeyAllowExtremeMultipliers, EasyDD::KeyAllowAutoUpload,
+		EasyDD::KeyAutoUploadExistingItems, EasyDD::KeyAllowAdminMenuChanges})
 	{
 		bool bSwitch = false;
 		UConfigPropertyBool* Property = FindBoolProperty(Root, Key);
@@ -1011,7 +1374,8 @@ void AEasyDDConfigSubsystem::DescribeStatus(FOutputDevice& Ar) const
 		float Upload = DefaultMultiplier;
 		float Stack = DefaultMultiplier;
 		ReadConfig(Upload, Stack);
-		Lines.Add(FString::Printf(TEXT("  Config on this machine: %s=%.2f, %s=%.2f, %s=%s, %s=%s"), EasyDD::KeyUploadSpeedMultiplier, Upload, EasyDD::KeyStackLimitMultiplier, Stack,
+		Lines.Add(FString::Printf(TEXT("  Config on this machine: %s=%.2f, %s=%.2f, %s=%d, %s=%s, %s=%s"), EasyDD::KeyUploadSpeedMultiplier, Upload, EasyDD::KeyStackLimitMultiplier, Stack,
+			EasyDD::KeyExtraUploadSlots, ReadExtraUploadSlots(/*bLogWarnings=*/false),
 			EasyDD::KeyBatchDepotNetworkUpdates, ReadBatchingSetting() ? TEXT("true") : TEXT("false"),
 			EasyDD::KeyAllowExtremeMultipliers, ReadExtremeSetting() ? TEXT("true") : TEXT("false")));
 		if (World && World->GetNetMode() == NM_DedicatedServer)
@@ -1059,6 +1423,42 @@ void AEasyDDConfigSubsystem::DescribeStatus(FOutputDevice& Ar) const
 		}
 	}
 	Lines.Add(FString::Printf(TEXT("  Uploaders in world: %d"), Containers));
+
+	// Upload slots
+	if (!UploadSlotsLayoutMatches())
+	{
+		Lines.Add(TEXT("  Upload slots: extra slots off; this game version's player settings or inventory layout differs from the version Easy DD Config was built for (see the log)"));
+	}
+	else
+	{
+		const AFGUnlockSubsystem* SlotUnlock = AFGUnlockSubsystem::Get(World);
+		Lines.Add(FString::Printf(TEXT("  Upload slots: %s=%d in effect -> base %d (vanilla %d)%s; game total per player %d"),
+			EasyDD::KeyExtraUploadSlots, AppliedExtraUploadSlots, GetMutableDefault<UFGPlayerSettings>()->mDefaultUploadSlots, GVanillaSlots.Base,
+			HasAuthority() ? *FString::Printf(TEXT(", configured here %d"), ReadExtraUploadSlots(/*bLogWarnings=*/false)) : TEXT(""),
+			SlotUnlock ? SlotUnlock->GetCentralStorageNumUploadSlots() : -1));
+		if (HasAuthority() && World)
+		{
+			for (TActorIterator<AFGCharacterPlayer> It(World); It; ++It)
+			{
+				const int32 Size = EasyDD::Inventory::NumSlots(EasyDD::Inventory::PlayerUpload(*It));
+				const int32* Pending = PendingShrinkLogged.Find(TWeakObjectPtr<AActor>(*It));
+				Lines.Add(FString::Printf(TEXT("    %s: %d upload slot(s)%s"), *SlotOwnerLabel(*It), Size,
+					Pending ? TEXT(" (shrinking: waiting for the extra slots to empty)") : TEXT("")));
+			}
+		}
+	}
+	if (HasAuthority())
+	{
+		if (const AEasyDDAutoUploadSubsystem* AutoUpload = AEasyDDAutoUploadSubsystem::Get(World))
+		{
+			AutoUpload->DescribeStatus(Lines);
+		}
+	}
+	else
+	{
+		Lines.Add(FString::Printf(TEXT("  Auto-upload: %s by the host; this player's own \"%s\" is %s"), bServerAllowsAutoUpload ? TEXT("allowed") : TEXT("turned off"),
+			EasyDD::KeyAutoUploadExistingItems, ReadAutoUploadExistingItems(World) ? TEXT("on") : TEXT("off")));
+	}
 	EasyDD::UploadBoost::DescribeStatus(Lines);
 	EasyDD::NetBatch::DescribeStatus(World, Lines);
 

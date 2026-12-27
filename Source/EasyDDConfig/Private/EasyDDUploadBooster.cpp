@@ -2,6 +2,7 @@
 
 #include "Buildables/FGCentralStorageContainer.h"
 #include "EasyDDConfigLog.h"
+#include "EasyDDInventory.h"
 #include "Engine/World.h"
 #include "FGCentralStorageSubsystem.h"
 #include "FGInventoryComponent.h"
@@ -96,14 +97,16 @@ namespace
 			UE_LOG(LogEasyDDConfig, Log, TEXT("Upload top-up diag: re-armed"));
 		}));
 
+	// Slot counts and stacks are read through EasyDD::Inventory, not the inline GetSizeLinear/IsIndexEmpty, which
+	// compile the private mInventoryStacks offset into the mod (unguarded before 0.4.0).
 	int32 CountItems(const UFGInventoryComponent* Inventory)
 	{
 		int32 Total = 0;
-		const int32 Slots = Inventory->GetSizeLinear();
+		const int32 Slots = EasyDD::Inventory::NumSlots(Inventory);
 		for (int32 Slot = 0; Slot < Slots; ++Slot)
 		{
 			FInventoryStack Stack;
-			if (Inventory->GetStackFromIndex(Slot, Stack))
+			if (EasyDD::Inventory::GetStack(Inventory, Slot, Stack))
 			{
 				Total += Stack.NumItems;
 			}
@@ -114,10 +117,11 @@ namespace
 	/** Uploads one item from the first slot the depot accepts. False if nothing could be uploaded. */
 	bool UploadOne(AFGCentralStorageSubsystem* Subsystem, UFGInventoryComponent* Inventory)
 	{
-		const int32 Slots = Inventory->GetSizeLinear();
+		const int32 Slots = EasyDD::Inventory::NumSlots(Inventory);
 		for (int32 Slot = 0; Slot < Slots; ++Slot)
 		{
-			if (Inventory->IsIndexEmpty(Slot))
+			FInventoryStack Stack;
+			if (!EasyDD::Inventory::GetStack(Inventory, Slot, Stack))
 			{
 				continue;
 			}
@@ -277,6 +281,11 @@ namespace EasyDD::UploadBoost
 				GTimeToUploadProp ? TEXT("storage inventory") : TEXT("upload time"));
 			return;
 		}
+		if (!EasyDD::Inventory::TypesMatch()) // logs which type differs
+		{
+			GBoostHookState = EBoostHookState::Failed;
+			return;
+		}
 		FUploadHook::InstallHook(UploadFnName);
 		GUploadHandle = FUploadHook::AddHandlerBefore(&OnUploadItem);
 		GBoostHookState = EBoostHookState::Installed;
@@ -308,7 +317,7 @@ namespace EasyDD::UploadBoost
 		{
 		case EBoostHookState::NotStarted: OutLines.Add(TEXT("  Upload top-up: not started")); return;
 		case EBoostHookState::Editor: OutLines.Add(TEXT("  Upload top-up: not used in the editor")); return;
-		case EBoostHookState::Failed: OutLines.Add(TEXT("  Upload top-up: unavailable (uploader upload time or storage inventory not found)")); return;
+		case EBoostHookState::Failed: OutLines.Add(TEXT("  Upload top-up: unavailable (uploader fields not found, or this game version's inventory layout differs; see the log)")); return;
 		case EBoostHookState::Installed: break;
 		}
 		const FString PerTick = GExtremeMode ? FString(TEXT("no per-frame cap (extreme multipliers)")) : FString::Printf(TEXT("at most %d extra per uploader at once"), MaxExtraUploadsPerTick);

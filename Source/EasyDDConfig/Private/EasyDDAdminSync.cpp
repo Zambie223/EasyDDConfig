@@ -3,6 +3,7 @@
 #include "Configuration/ConfigManager.h"
 #include "Configuration/Properties/ConfigPropertyBool.h"
 #include "Configuration/Properties/ConfigPropertyFloat.h"
+#include "Configuration/Properties/ConfigPropertyInteger.h"
 #include "Configuration/Properties/ConfigPropertySection.h"
 #include "Dom/JsonObject.h"
 #include "EasyDDConfigConstants.h"
@@ -37,7 +38,7 @@ namespace EasyDD::AdminSync
 {
 	bool IsSyncedKey(const FString& Key)
 	{
-		for (const TCHAR* Synced : {KeyUploadSpeedMultiplier, KeyStackLimitMultiplier, KeyBatchDepotNetworkUpdates, KeyAllowExtremeMultipliers})
+		for (const TCHAR* Synced : {KeyUploadSpeedMultiplier, KeyStackLimitMultiplier, KeyBatchDepotNetworkUpdates, KeyAllowExtremeMultipliers, KeyExtraUploadSlots, KeyAllowAutoUpload})
 		{
 			if (Key.Equals(Synced, ESearchCase::IgnoreCase))
 			{
@@ -53,7 +54,9 @@ namespace EasyDD::AdminSync
 		const UConfigPropertyFloat* Stack = FindTyped<UConfigPropertyFloat>(Root, KeyStackLimitMultiplier);
 		const UConfigPropertyBool* Batching = FindTyped<UConfigPropertyBool>(Root, KeyBatchDepotNetworkUpdates);
 		const UConfigPropertyBool* Extreme = FindTyped<UConfigPropertyBool>(Root, KeyAllowExtremeMultipliers);
-		if (!Upload || !Stack || !Batching || !Extreme)
+		const UConfigPropertyInteger* Slots = FindTyped<UConfigPropertyInteger>(Root, KeyExtraUploadSlots);
+		const UConfigPropertyBool* AutoUpload = FindTyped<UConfigPropertyBool>(Root, KeyAllowAutoUpload);
+		if (!Upload || !Stack || !Batching || !Extreme || !Slots || !AutoUpload)
 		{
 			return false;
 		}
@@ -61,6 +64,8 @@ namespace EasyDD::AdminSync
 		Out.Stack = Stack->Value;
 		Out.bBatching = Batching->Value;
 		Out.bExtreme = Extreme->Value;
+		Out.ExtraSlots = Slots->Value;
+		Out.bAutoUpload = AutoUpload->Value;
 		return true;
 	}
 
@@ -87,6 +92,16 @@ namespace EasyDD::AdminSync
 			Extreme->Value = In.bExtreme;
 			bChanged = true;
 		}
+		if (UConfigPropertyInteger* Slots = FindTyped<UConfigPropertyInteger>(Root, KeyExtraUploadSlots); Slots && Slots->Value != In.ExtraSlots)
+		{
+			Slots->Value = In.ExtraSlots;
+			bChanged = true;
+		}
+		if (UConfigPropertyBool* AutoUpload = FindTyped<UConfigPropertyBool>(Root, KeyAllowAutoUpload); AutoUpload && AutoUpload->Value != In.bAutoUpload)
+		{
+			AutoUpload->Value = In.bAutoUpload;
+			bChanged = true;
+		}
 		return bChanged;
 	}
 
@@ -109,6 +124,14 @@ namespace EasyDD::AdminSync
 		{
 			Out.Emplace(KeyAllowExtremeMultipliers, To.bExtreme ? TEXT("true") : TEXT("false"));
 		}
+		if (From.ExtraSlots != To.ExtraSlots)
+		{
+			Out.Emplace(KeyExtraUploadSlots, FString::FromInt(To.ExtraSlots));
+		}
+		if (From.bAutoUpload != To.bAutoUpload)
+		{
+			Out.Emplace(KeyAllowAutoUpload, To.bAutoUpload ? TEXT("true") : TEXT("false"));
+		}
 		return Out;
 	}
 
@@ -129,6 +152,8 @@ namespace EasyDD::AdminSync
 		Json->SetNumberField(KeyStackLimitMultiplier, Own.Stack);
 		Json->SetBoolField(KeyBatchDepotNetworkUpdates, Own.bBatching);
 		Json->SetBoolField(KeyAllowExtremeMultipliers, Own.bExtreme);
+		Json->SetNumberField(KeyExtraUploadSlots, Own.ExtraSlots);
+		Json->SetBoolField(KeyAllowAutoUpload, Own.bAutoUpload);
 		FString Text;
 		const TSharedRef<TJsonWriter<>> Writer = TJsonWriterFactory<>::Create(&Text);
 		if (!FJsonSerializer::Serialize(Json, Writer) || !FFileHelper::SaveStringToFile(Text, *BackupFilePath()))
@@ -160,6 +185,12 @@ namespace EasyDD::AdminSync
 		if (Json->TryGetNumberField(KeyStackLimitMultiplier, Number)) { Own.Stack = static_cast<float>(Number); }
 		Json->TryGetBoolField(KeyBatchDepotNetworkUpdates, Own.bBatching);
 		Json->TryGetBoolField(KeyAllowExtremeMultipliers, Own.bExtreme);
+		Json->TryGetBoolField(KeyAllowAutoUpload, Own.bAutoUpload);
+		// A backup written by 0.3.x has no slot count; the current value (Read above) is then kept.
+		if (Json->TryGetNumberField(KeyExtraUploadSlots, Number) && FMath::IsFinite(Number))
+		{
+			Own.ExtraSlots = static_cast<int32>(FMath::Clamp(Number, 0.0, static_cast<double>(MAX_int32)));
+		}
 
 		Write(Root, Own);
 		Root->MarkDirty();
@@ -168,8 +199,9 @@ namespace EasyDD::AdminSync
 			ConfigManager->FlushPendingSaves(); // on disk before the backup goes
 		}
 		IFileManager::Get().Delete(*Path);
-		UE_LOG(LogEasyDDConfig, Log, TEXT("Restored your own Easy DD Config settings (%s): upload x%g, stacks x%g, batching %s, extreme %s"),
-			Why, Own.Upload, Own.Stack, Own.bBatching ? TEXT("on") : TEXT("off"), Own.bExtreme ? TEXT("on") : TEXT("off"));
+		UE_LOG(LogEasyDDConfig, Log, TEXT("Restored your own Easy DD Config settings (%s): upload x%g, stacks x%g, batching %s, extreme %s, extra upload slots %d, auto-upload allowed %s"),
+			Why, Own.Upload, Own.Stack, Own.bBatching ? TEXT("on") : TEXT("off"), Own.bExtreme ? TEXT("on") : TEXT("off"), Own.ExtraSlots,
+			Own.bAutoUpload ? TEXT("on") : TEXT("off"));
 		return true;
 	}
 }

@@ -33,6 +33,18 @@ namespace EasyDD::Math
 	constexpr float MaxUploadMultiplierExtreme = 10000.0f;
 	constexpr float MaxStackMultiplierExtreme = 100000.0f;
 
+	/**
+	 * Extra upload slots per player. 20 normally; 250 with "Allow extreme multipliers" on (tested at 255 slots in total
+	 * with no lag; the mod's own upload bar layout wraps and scrolls, so the count isn't limited by screen space).
+	 */
+	constexpr int32 MaxExtraUploadSlots = 20;
+	constexpr int32 MaxExtraUploadSlotsExtreme = 250;
+
+	inline int32 MaxExtraSlotsFor(const bool bExtreme)
+	{
+		return bExtreme ? MaxExtraUploadSlotsExtreme : MaxExtraUploadSlots;
+	}
+
 	/** Bounds for the multipliers, depending on the "Allow extreme multipliers" switch. */
 	struct FMultiplierBounds
 	{

@@ -75,7 +75,12 @@ public class EasyDDConfig : ModuleRules
 		
 		PrivateDependencyModuleNames.AddRange(new string[] {
 			"Projects", // IPluginManager, to detect Depot Network Fix
+			"EnhancedInput", // FInputActionValue (header-only struct) for the game's input handlers
+			"CoreOnline", // FUniqueNetIdWrapper::ToString (player IDs for auto-upload records)
 		});
+
+		// 0.4.0 spike: EasyDD.Dev.* diagnostic console commands (EasyDDDevSpike.cpp). MUST be 0 for any release build.
+		PrivateDefinitions.Add("EASYDD_DEV_SPIKE=1");
 		
 		DynamicallyLoadedModuleNames.AddRange(new string[] {
 			// ... add any modules that your module loads dynamically here ...

@@ -6,9 +6,11 @@
 #include "Configuration/Properties/ConfigPropertyFloat.h"
 #include "Configuration/Properties/ConfigPropertySection.h"
 #include "EasyDDAdminSync.h"
+#include "EasyDDAutoUploadSubsystem.h"
 #include "EasyDDConfigConstants.h"
 #include "EasyDDConfigRCO.h"
 #include "EasyDDLayoutGuard.h"
+#include "EasyDDUploadBar.h"
 #include "EasyDDConfigLog.h"
 #include "EasyDDConfigMath.h"
 #include "EasyDDConfigSubsystem.h"
@@ -57,6 +59,8 @@ void UEasyDDConfigGameInstanceModule::DispatchLifecycleEvent(const ELifecyclePha
 				TEXT("the game ended last time while showing a server's values"));
 		}
 		UpdateStackTooltip();
+		// Clients and listen hosts: the depot panel's upload slots wrap and scroll (extra upload slots). Before any panel exists.
+		EasyDD::UploadBar::InstallOnTemplate();
 	}
 }
 
@@ -120,5 +124,6 @@ UEasyDDConfigGameWorldModule::UEasyDDConfigGameWorldModule()
 	if (EasyDD::Layout::EngineBaseMatches())
 	{
 		ModSubsystems.Add(AEasyDDConfigSubsystem::StaticClass());
+		ModSubsystems.Add(AEasyDDAutoUploadSubsystem::StaticClass());
 	}
 }

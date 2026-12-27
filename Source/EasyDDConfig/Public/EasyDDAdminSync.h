@@ -20,6 +20,10 @@ namespace EasyDD::AdminSync
 		float Stack = 1.0f;
 		bool bBatching = true;
 		bool bExtreme = false;
+		/** Raw menu value; the subsystem clamps it when applying. */
+		int32 ExtraSlots = 0;
+		/** AllowAutoUpload. AutoUploadExistingItems is the player's own and is not synced. */
+		bool bAutoUpload = true;
 	};
 
 	bool IsSyncedKey(const FString& Key);

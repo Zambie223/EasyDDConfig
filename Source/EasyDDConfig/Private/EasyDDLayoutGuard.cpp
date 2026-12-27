@@ -5,6 +5,8 @@
 #include "FGRemoteCallObject.h"
 #include "Engine/World.h"
 #include "GameFramework/Actor.h"
+#include "GameFramework/Controller.h"
+#include "GameFramework/Pawn.h"
 #include "UObject/UnrealType.h"
 
 namespace EasyDD::Layout
@@ -50,6 +52,13 @@ namespace EasyDD::Layout
 	bool RemoteCallObjectMatches()
 	{
 		static const bool bMatches = Matches(UFGRemoteCallObject::StaticClass(), sizeof(UFGRemoteCallObject), {}, TEXT("Admin menu sync"));
+		return bMatches;
+	}
+
+	bool PlayerTypesMatch()
+	{
+		static const bool bMatches = Matches(APawn::StaticClass(), sizeof(APawn), {}, TEXT("Extra upload slots and auto-upload")) // PlayerState is private there
+			&& Matches(AController::StaticClass(), sizeof(AController), { EASYDD_FIELD(AController, PlayerState) }, TEXT("Extra upload slots and auto-upload"));
 		return bMatches;
 	}
 
