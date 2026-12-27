@@ -885,8 +885,8 @@ private:
 		UEasyDDAutoUploadPicker* Owner = Picker.Get();
 		if (Owner && Owner->IsOpen() && (Key.IsGamepadKey() || Key == EKeys::Escape) && !Owner->IsOnScreen())
 		{
-			// The inventory window went to another tab with the picker open (a mouse click; the pad's tab keys stay here).
-			// The key is for what the player sees now, not for a picker behind it.
+			// The depot panel was folded away with the picker open (a mouse click on the arrow in its title; the pad's key
+			// for that stays here). The key is for what the player sees now, not for a hidden picker.
 			Owner->Leave();
 		}
 		if (Owner && Owner->IsOpen() && IsOwnersUser(*Owner, Event))

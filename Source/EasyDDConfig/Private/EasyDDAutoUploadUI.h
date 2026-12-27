@@ -171,7 +171,7 @@ public:
 	void Back();
 	/** Closes the picker (keeping what was picked) without taking focus: it is open but no longer on screen. */
 	void Leave();
-	/** Is it really shown, that is, in what its window lays out now (not behind another tab)? */
+	/** Is it really shown, that is, in what its window lays out now (not in a folded-away panel)? */
 	bool IsOnScreen() const;
 	/** A D-pad press while open (from the input preprocessor, ahead of the depot panel's own D-pad bindings). */
 	void PadNavigate(EUINavigation Direction, int32 UserIndex);
