@@ -1404,7 +1404,7 @@ namespace
 				const TArray<FFGKeybinding>& Live = *reinterpret_cast<const TArray<FFGKeybinding>*>(reinterpret_cast<const uint8*>(&Widget->Keybindings) + 64);
 				SpikeOut(Ar, FString::Printf(TEXT("Keys: [%d] %s (%s): class defaults %d, live %d, useParent %d, ignoreDefaults %d, popup %d"),
 					Depth, *Widget->GetName(), *Widget->GetClass()->GetName(), Defaults->Keybindings.Num(), Live.Num(),
-					Defaults->bUseParentKeybindings ? 1 : 0, Widget->bIgnoreDefaultKeybindings ? 1 : 0, Defaults->bIsPopup ? 1 : 0));
+					Defaults->bUseParentKeybindings ? 1 : 0, Widget->bIgnoreDefaultKeybindings ? 1 : 0, Widget->bIsPopup ? 1 : 0));
 				if (Live.Num() < 0 || Live.Num() > 256 || Live.Max() < Live.Num())
 				{
 					SpikeOut(Ar, TEXT("Keys:     live list looks wrong (layout changed?); skipped"));
@@ -1426,7 +1426,7 @@ namespace
 				Widget->GetKeyHints(Hints);
 				for (const FFGKeyHint& Hint : Hints)
 				{
-					SpikeOut(Ar, FString::Printf(TEXT("Keys:     hint %s '%s'%s"), *Hint.Key.ToString(), *Hint.HintText.ToString(), Hint.Disabled ? TEXT(" (disabled)") : TEXT("")));
+					SpikeOut(Ar, FString::Printf(TEXT("Keys:     hint %s '%s' tag %s%s"), *Hint.Key.ToString(), *Hint.HintText.ToString(), *Hint.HintTag.ToString(), Hint.Disabled ? TEXT(" (disabled)") : TEXT("")));
 				}
 			}
 		}));

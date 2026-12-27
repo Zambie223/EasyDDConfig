@@ -150,7 +150,7 @@ private:
 };
 
 UCLASS(NotBlueprintable, Transient)
-class UEasyDDAutoUploadPicker : public UUserWidget
+class UEasyDDAutoUploadPicker : public UFGUserWidget
 {
 	GENERATED_BODY()
 
@@ -184,7 +184,10 @@ protected:
 	/** Spike builds log pad keys reaching the picker here (dev.23 probes); otherwise the default behaviour. */
 	virtual FReply NativeOnPreviewKeyDown(const FGeometry& InGeometry, const FKeyEvent& InKeyEvent) override;
 	virtual FReply NativeOnKeyDown(const FGeometry& InGeometry, const FKeyEvent& InKeyEvent) override;
-	/** D-pad moves inside the picker, done explicitly (see NavigationTarget). */
+	/** The right stick scrolls the list. */
+	virtual FReply NativeOnAnalogValueChanged(const FGeometry& InGeometry, const FAnalogInputEvent& InAnalogEvent) override;
+	virtual void OnInputDeviceTypeChanged_Implementation(EInputDeviceType DeviceType) override;
+	/** Left stick moves inside the picker, done explicitly (see NavigationTarget; the D-pad comes through PadNavigate). */
 	virtual FNavigationReply NativeOnNavigation(const FGeometry& MyGeometry, const FNavigationEvent& InNavigationEvent, const FNavigationReply& InDefaultReply) override;
 
 private:
@@ -217,6 +220,8 @@ private:
 	/** Gamepad UI: focus on the first item that can be picked (or the mode button); mouse and keyboard: the search box. */
 	void FocusFirst();
 	void StopBackKeys();
+	/** The hint bar's "A Select" and "B Done" while open, in place of the panel's own hints. */
+	void InstallPadHints();
 	/** The line under the list: the hovered item's name, else (gamepad UI) the focused one's, and whether it is picked. */
 	void UpdateNameLine();
 

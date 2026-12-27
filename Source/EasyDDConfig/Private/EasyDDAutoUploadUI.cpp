@@ -501,7 +501,8 @@ void UEasyDDAutoUploadBar::InstallPadKey()
 	FFGKeybinding Binding;
 	Binding.Key = PadKey;
 	Binding.HintText = LOCTEXT("PadKeyHint", "Auto-upload");
-	Binding.HintTag = TEXT("EasyDDAutoUpload");
+	// No HintTag: the hint bar shows only hints whose tag equals its own (UFGButtonHintBar::HandleKeyHintListUpdated), and
+	// the inventory's bar has none. With a tag of our own the key worked but its hint never showed (dev.22 to dev.24).
 	Binding.Callback = GET_FUNCTION_NAME_CHECKED(UEasyDDAutoUploadBar, OnPadEditKey);
 	Binding.EvaluationMethod = static_cast<int32>(EKeybindingEvaluationMethod::UseFocusWidgetVisibility);
 	NameProperty->SetPropertyValue_InContainer(&Binding.FocusWidget, GetFName());
@@ -880,23 +881,27 @@ private:
 				Owner->PadNavigate(Direction, static_cast<int32>(Event.GetUserIndex())); // repeats (held D-pad) move again
 				return true;
 			}
-			if (IsLeftStickKey(Key))
-			{
-				Taken.Add(Key); // only kept from the panel; the stick moves through Slate's analog navigation
-				return true;
-			}
 		}
 		if (Taken.Contains(Key))
 		{
 			return true; // a repeat of a key already taken
 		}
-		if (!Owner || !Owner->IsOpen() || !IsBackKey(Event) || !IsOwnersUser(*Owner, Event))
+		if (!Owner || !Owner->IsOpen() || !IsOwnersUser(*Owner, Event))
 		{
 			return false;
 		}
-		Taken.Add(Key);
-		Owner->Back();
-		return true;
+		if (IsBackKey(Event))
+		{
+			Taken.Add(Key);
+			Owner->Back();
+			return true;
+		}
+		if (IsKeptFromPanel(Event))
+		{
+			Taken.Add(Key);
+			return true;
+		}
+		return false;
 	}
 
 	/**
@@ -917,10 +922,18 @@ private:
 		return false;
 	}
 
-	static bool IsLeftStickKey(const FKey& Key)
+	/**
+	 * The open picker is modal for the gamepad: every other pad key stays here, except A, which clicks the focused control.
+	 * The panel around it binds nearly all of them (EasyDD.Dev.Keys, dev.24 run): right stick Left/Right switches to the
+	 * player inventory and Up/Down walks the hidden depot list, LB/RB change the tab, View jumps to the hidden search box,
+	 * Menu flips "Take from inventory", X pins. Each would act on something covered, or take focus out of an open picker.
+	 * A repeat whose press came before the picker opened (Y still held) passes, so the panel sees that key's release too.
+	 * The sticks' analog axes are separate events: left moves focus through Slate, right scrolls (NativeOnAnalogValueChanged).
+	 */
+	static bool IsKeptFromPanel(const FKeyEvent& Event)
 	{
-		return Key == EKeys::Gamepad_LeftStick_Up || Key == EKeys::Gamepad_LeftStick_Down
-			|| Key == EKeys::Gamepad_LeftStick_Left || Key == EKeys::Gamepad_LeftStick_Right;
+		const FKey Key = Event.GetKey();
+		return Key.IsGamepadKey() && Key != EKeys::Gamepad_FaceButton_Bottom && !Event.IsRepeat();
 	}
 
 	/** Explicit keys only: a navigation-config lookup could also map keys that matter while typing in the search box. */
@@ -1141,6 +1154,7 @@ void UEasyDDAutoUploadPicker::Open()
 	UpdateView();
 	bOpen = true;
 	SetVisibility(ESlateVisibility::Visible);
+	InstallPadHints();
 	if (!BackKeys.IsValid() && FSlateApplication::IsInitialized())
 	{
 		BackKeys = MakeShared<FEasyDDPickerBackKeys>(this);
@@ -1155,6 +1169,60 @@ void UEasyDDAutoUploadPicker::Open()
 #endif
 	SetCoveredHidden(true);
 	FocusFirst();
+}
+
+/**
+ * The game's hint bar while the picker is open: "A Select" and "B Done" instead of the panel's "Switch Area" and "Close".
+ * bIsPopup is the game's own switch for that (1.2.5.1, read from the disassembly, 2026-12-26):
+ * - UFGButtonHintSubsystem::UpdateKeyHintsFromFocusPath collects hints from the focused widget up and stops at a popup;
+ * - NativeOnFocusChanging puts focus back when navigation (not SetUserFocus or a click) would leave a popup;
+ * - NativeOnKeyDown/Up handle every key that is not a navigation key, so nothing behind a popup sees it.
+ * The last one would also swallow keyboard keys such as the one that closes the inventory, so it is on in gamepad UI only.
+ * Both bindings are hints without a callback, like the game's own "Upload": A clicks the focused control through Slate,
+ * and FEasyDDPickerBackKeys takes B before it gets here.
+ */
+void UEasyDDAutoUploadPicker::InstallPadHints()
+{
+	const auto Hint = [](const FKey& Key, const FText& Text)
+	{
+		FFGKeybinding Binding;
+		Binding.Key = Key;
+		Binding.HintText = Text;
+		return Binding;
+	};
+	OverwriteKeybindings({Hint(EKeys::Gamepad_FaceButton_Bottom, LOCTEXT("PadHintSelect", "Select")),
+		Hint(EKeys::Gamepad_FaceButton_Right, LOCTEXT("Done", "Done"))});
+	bIsPopup = UFGBlueprintFunctionLibrary::ShouldShowGamepadUI(this);
+	UFGBlueprintFunctionLibrary::NotifyKeyHintsChanged(this);
+}
+
+void UEasyDDAutoUploadPicker::OnInputDeviceTypeChanged_Implementation(const EInputDeviceType DeviceType)
+{
+	Super::OnInputDeviceTypeChanged_Implementation(DeviceType);
+	if (bOpen)
+	{
+		InstallPadHints();
+	}
+}
+
+FReply UEasyDDAutoUploadPicker::NativeOnAnalogValueChanged(const FGeometry& InGeometry, const FAnalogInputEvent& InAnalogEvent)
+{
+	const FKey Key = InAnalogEvent.GetKey();
+	if (!bOpen || (Key != EKeys::Gamepad_RightX && Key != EKeys::Gamepad_RightY))
+	{
+		return Super::NativeOnAnalogValueChanged(InGeometry, InAnalogEvent);
+	}
+	// The scroll box can do this itself (SetAnalogMouseWheelKey), but by a full wheel step per event, and a held stick sends
+	// one event per frame: far too fast, and faster still at a higher frame rate. Focus stays; the next move scrolls to it.
+	constexpr float DeadZone = 0.25f;
+	constexpr float UnitsPerSecond = 600.f; // about 14 rows
+	const float Value = InAnalogEvent.GetAnalogValue(); // +1 is up
+	if (Key == EKeys::Gamepad_RightY && GridScroll && FMath::Abs(Value) > DeadZone)
+	{
+		const float Step = Value * UnitsPerSecond * static_cast<float>(FApp::GetDeltaTime());
+		GridScroll->SetScrollOffset(FMath::Clamp(GridScroll->GetScrollOffset() - Step, 0.f, GridScroll->GetScrollOffsetOfEnd()));
+	}
+	return FReply::Handled();
 }
 
 void UEasyDDAutoUploadPicker::SetCoveredHidden(const bool bHidden)
