@@ -140,6 +140,14 @@ Version 0.3.2 was tested on game version 1.2.5.1 with SML 3.12.1, using the 660-
 - The startup check reported no changes on 1.2.5.1, and every feature started.
 - Admin menu sync was not re-tested on 1.2.5.1.
 
+Version 0.4.0 was tested on game version 1.2.5.1 with SML 3.12.1. All of these runs were scripted, in the real game and on real dedicated servers:
+- **Auto-upload with a controller only, single player:** picking two items from the list, turning auto-upload on, and switching to **Everything but picked items**. Picked items went; iron plates and ammo stayed as set.
+- **A listen-server host and a joined player:** each had their own list and mode, and the host's **Allow auto-upload** switch stopped and restarted both.
+- **Windows and Linux dedicated servers, one joined player:** both modes, both settings and the bar's text on the player's side.
+- **Extra upload slots:** taking away up to 40 slots with items in them lost none, also with a full inventory and for a player who was offline.
+- **Windows dedicated server:** slots, their contents and the lists survived a save, a server restart and rejoining. Version 0.3.2 loaded a 0.4.0 save and ran.
+- Both players used the same Steam account, told apart by a test-only command. Two players with different accounts have not been tested.
+
 It has not been tested in an internet game across several PCs; all multiplayer tests ran on one PC, the 0.3.2 network test over a simulated slow connection. The network-load figures above may be worse over real connections.
 
 ## Building from source
@@ -158,4 +166,4 @@ Easy DD Config is free software: you can redistribute it and/or modify it under 
 
 ## Responsible AI use disclosure
 
-Most of the code, tooling and documentation in this mod were written by an AI coding assistant (Claude, made by Anthropic, used through Claude Code), working under the maintainer's direction. The maintainer set the requirements and design decisions. Correctness was checked with hands-on runs against a real Satisfactory dedicated server and game client (see Status above), but not every line has been reviewed by a person. AI-written code can contain mistakes: review it before relying on it, and back up your saves.
+Most of the code, tooling and documentation in this mod were written by an AI coding assistant (Claude, made by Anthropic, used through Claude Code), working under the maintainer's direction. The maintainer set the requirements and design decisions. Correctness was checked with runs, most of them scripted, against a real Satisfactory dedicated server and game client (see Status above), but not every line has been reviewed by a person. AI-written code can contain mistakes: review it before relying on it, and back up your saves.

@@ -169,6 +169,10 @@ public:
 	void Done();
 	/** Esc or the gamepad's back button while open: closes only the picker (keeping what was picked), not the panel. */
 	void Back();
+	/** Closes the picker (keeping what was picked) without taking focus: it is open but no longer on screen. */
+	void Leave();
+	/** Is it really shown, that is, in what its window lays out now (not behind another tab)? */
+	bool IsOnScreen() const;
 	/** A D-pad press while open (from the input preprocessor, ahead of the depot panel's own D-pad bindings). */
 	void PadNavigate(EUINavigation Direction, int32 UserIndex);
 	/** How many items the list being edited holds (tests: did a gamepad A pick something). */

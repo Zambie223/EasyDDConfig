@@ -286,10 +286,16 @@ namespace EasyDD::AutoUploadUI::Detail
 		return Controller ? Cast<UEasyDDConfigRCO>(Controller->GetRemoteCallObjectOfClass(UEasyDDConfigRCO::StaticClass())) : nullptr;
 	}
 
-	/** Not something that sits in an inventory: buildings, decor and vehicles (build descriptors), paint and player
+	/** Not something that sits in an inventory: fluids, buildings, decor and vehicles (build descriptors), paint and player
 	 *  customizations, and the splitter's rule entries (Any, None, Overflow, wildcard, visualization modes). */
-	bool IsInventoryItemClass(const UClass* Class)
+	bool IsInventoryItemClass(UClass* Class)
 	{
+		// Recipes bring fluids in, and the depot's own check accepts them (Water was in the list up to dev.28).
+		const EResourceForm Form = UFGItemDescriptor::GetForm(Class);
+		if (Form == EResourceForm::RF_LIQUID || Form == EResourceForm::RF_GAS)
+		{
+			return false;
+		}
 		for (const UClass* Excluded : {UFGBuildDescriptor::StaticClass(), UFGFactoryCustomizationDescriptor::StaticClass(),
 			UFGPlayerCustomizationDesc::StaticClass(), UFGAnyUndefinedDescriptor::StaticClass(), UFGNoneDescriptor::StaticClass(),
 			UFGOverflowDescriptor::StaticClass(), UFGWildCardDescriptor::StaticClass(), UFGVisualizationModeDescriptor::StaticClass()})
@@ -877,6 +883,12 @@ private:
 	{
 		const FKey Key = Event.GetKey();
 		UEasyDDAutoUploadPicker* Owner = Picker.Get();
+		if (Owner && Owner->IsOpen() && (Key.IsGamepadKey() || Key == EKeys::Escape) && !Owner->IsOnScreen())
+		{
+			// The inventory window went to another tab with the picker open (a mouse click; the pad's tab keys stay here).
+			// The key is for what the player sees now, not for a picker behind it.
+			Owner->Leave();
+		}
 		if (Owner && Owner->IsOpen() && IsOwnersUser(*Owner, Event))
 		{
 			EUINavigation Direction = EUINavigation::Invalid;
@@ -1446,8 +1458,11 @@ UWidget* UEasyDDAutoUploadPicker::NavigationTarget(const EUINavigation Direction
 		}
 		return static_cast<int32>(INDEX_NONE);
 	};
-	UWidget* FirstTile = Cells.Num() > 0 ? Cells[0] : nullptr;
-	UWidget* BelowModes = FirstTile ? FirstTile : (Footer.Num() > 0 ? Footer.Last() : nullptr);
+	// Entering the list from above or below also skips locked tiles: the last item is often one (Zipline), and A does
+	// nothing there.
+	const int32 FirstCell = Walk(-1, 1, 0, Cells.Num() - 1);
+	const int32 LastCell = Walk(Cells.Num(), -1, 0, Cells.Num() - 1);
+	UWidget* BelowModes = FirstCell != INDEX_NONE ? static_cast<UWidget*>(Cells[FirstCell]) : (Footer.Num() > 0 ? Footer.Last() : nullptr);
 
 	const int32 Focused = Cells.IndexOfByPredicate(HasFocus);
 	if (Focused != INDEX_NONE)
@@ -1474,7 +1489,7 @@ UWidget* UEasyDDAutoUploadPicker::NavigationTarget(const EUINavigation Direction
 			Next = Walk(Focused, Columns, 0, Last);
 			if (Next == INDEX_NONE && RowStart + Columns <= Last)
 			{
-				Next = Last; // the short last row
+				Next = Walk(Last + 1, -1, RowStart + Columns, Last); // the short last row
 			}
 			if (Next == INDEX_NONE)
 			{
@@ -1508,7 +1523,7 @@ UWidget* UEasyDDAutoUploadPicker::NavigationTarget(const EUINavigation Direction
 		case EUINavigation::Right:
 			return InFooter + 1 < Footer.Num() ? Footer[InFooter + 1] : nullptr;
 		case EUINavigation::Up:
-			return Cells.Num() > 0 ? static_cast<UWidget*>(Cells.Last()) : ExceptButton.Get();
+			return LastCell != INDEX_NONE ? static_cast<UWidget*>(Cells[LastCell]) : ExceptButton.Get();
 		default:
 			return nullptr;
 		}
@@ -1575,6 +1590,18 @@ void UEasyDDAutoUploadPicker::Back()
 	{
 		Close(true, true);
 	}
+}
+
+void UEasyDDAutoUploadPicker::Leave()
+{
+	Close(true, false);
+}
+
+bool UEasyDDAutoUploadPicker::IsOnScreen() const
+{
+	const TSharedPtr<SWidget> Slate = GetCachedWidget();
+	FWidgetPath Path;
+	return Slate.IsValid() && FSlateApplication::IsInitialized() && FSlateApplication::Get().FindPathToWidget(Slate.ToSharedRef(), Path);
 }
 
 void UEasyDDAutoUploadPicker::StopBackKeys()
