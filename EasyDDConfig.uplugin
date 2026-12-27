@@ -1,8 +1,8 @@
 {
 	"FileVersion": 3,
 	"Version": 0,
-	"VersionName": "0.4.0-dev.30",
-	"SemVersion": "0.4.0-dev.30",
+	"VersionName": "0.4.0-dev.31",
+	"SemVersion": "0.4.0-dev.31",
 	"GameVersion": ">=520140",
 	"FriendlyName": "Easy DD Config",
 	"Description": "Set the Dimensional Depot's upload speed, stack limits and upload slots from the Mod Options menu, and let the items you choose upload themselves from your inventory. Research upgrades still apply on top. In multiplayer, the host or server also batches the depot's network messages so busy depots don't disconnect players, and dedicated server admins can change the server's settings from their own Mods menu.",

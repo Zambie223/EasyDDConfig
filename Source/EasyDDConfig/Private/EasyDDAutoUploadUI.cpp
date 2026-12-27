@@ -43,7 +43,6 @@
 #include "FGRecipeManager.h"
 #include "FGSchematic.h"
 #include "FGSchematicManager.h"
-#include "FGUnlockSubsystem.h"
 #include "ItemAmount.h"
 #include "Resources/FGAnyUndefinedDescriptor.h"
 #include "Resources/FGBuildDescriptor.h"
@@ -573,11 +572,12 @@ bool UEasyDDAutoUploadBar::OnTick(float)
 /**
  * The game's depot list reads each item's limit when it makes the row, and nothing tells it that the limit changed. Without
  * this, a stack limit changed while the inventory is open (by the host, or an admin) shows only after reopening it.
+ * Watches the value the rows are made from. The unlock subsystem's total is no substitute on a joined player: it leaves
+ * out the research bonus there, and it can change before the depot's own value has arrived.
  */
 void UEasyDDAutoUploadBar::RefreshDepotList()
 {
-	const AFGUnlockSubsystem* Unlock = AFGUnlockSubsystem::Get(GetWorld());
-	const int32 Limit = Unlock ? Unlock->GetCentralStorageItemStackLimit() : 0;
+	const int32 Limit = AEasyDDConfigSubsystem::GetDepotStackLimit(GetWorld());
 	if (Limit <= 0 || Limit == ShownStackLimit)
 	{
 		return;

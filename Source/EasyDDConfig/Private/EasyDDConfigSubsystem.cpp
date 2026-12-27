@@ -763,6 +763,13 @@ void AEasyDDConfigSubsystem::SyncPlayerUploadSlots(const TCHAR* Reason)
 	}
 }
 
+int32 AEasyDDConfigSubsystem::GetDepotStackLimit(UWorld* World)
+{
+	const AFGCentralStorageSubsystem* Depot = World ? AFGCentralStorageSubsystem::Get(World) : nullptr;
+	const FIntProperty* Limit = FindFProperty<FIntProperty>(AFGCentralStorageSubsystem::StaticClass(), TEXT("mItemStackLimit"));
+	return Depot && Limit ? Limit->GetPropertyValue_InContainer(Depot) : 0;
+}
+
 void AEasyDDConfigSubsystem::RefreshGameObjects() const
 {
 	UWorld* World = GetWorld();
@@ -1406,14 +1413,15 @@ void AEasyDDConfigSubsystem::DescribeStatus(FOutputDevice& Ar) const
 	{
 		// Printed in double with 4 decimals so a rate a hair below the exact one (the "4,799.999" display) shows up here.
 		const float Time = Unlock->GetCentralStorageTimeToUpload();
-		Lines.Add(FString::Printf(TEXT("  Game (unlock subsystem): %.9f s/item (%.4f items/min), %d stack(s)"),
-			Time, Time > 0.0f ? 60.0 / static_cast<double>(Time) : 0.0, Unlock->GetCentralStorageItemStackLimit()));
+		Lines.Add(FString::Printf(TEXT("  Game (unlock subsystem): %.9f s/item (%.4f items/min), %d stack(s)%s"),
+			Time, Time > 0.0f ? 60.0 / static_cast<double>(Time) : 0.0, Unlock->GetCentralStorageItemStackLimit(),
+			World && World->GetNetMode() == NM_Client ? TEXT(" without research (a client isn't told the bonus)") : TEXT("")));
 	}
 	if (const AFGCentralStorageSubsystem* CentralStorage = AFGCentralStorageSubsystem::Get(World))
 	{
 		const float Time = CentralStorage->GetCentralStorageTimeToUpload();
 		Lines.Add(FString::Printf(TEXT("  Game (central storage): %.9f s/item (%.4f items/min), %d stack(s) per item"),
-			Time, Time > 0.0f ? 60.0 / static_cast<double>(Time) : 0.0, CentralStorage->GetCentralStorageItemStackLimit()));
+			Time, Time > 0.0f ? 60.0 / static_cast<double>(Time) : 0.0, GetDepotStackLimit(World)));
 	}
 	int32 Containers = 0;
 	if (World)

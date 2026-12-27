@@ -39,6 +39,12 @@ public:
 	/** Largest stack size of any solid item (the depot holds only solids); bounds extreme stack totals (see MaxSafeTotalStacks). */
 	static int32 GetLargestUploadableStackSize();
 
+	/**
+	 * Stacks per item the depot holds right now, as the game's own depot list shows it (also right on a joined player). Read by
+	 * name, so no field position is compiled in. 0 if there is no depot yet or a game update renamed the field.
+	 */
+	static int32 GetDepotStackLimit(UWorld* World);
+
 	/** Reads this machine's AllowAdminMenuChanges switch (true if missing). Only a dedicated server's value matters. */
 	static bool ReadAllowAdminMenuChanges(const UWorld* World);
 
