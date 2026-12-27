@@ -1,6 +1,6 @@
 # Easy DD Config
 
-Set the Dimensional Depot's **upload speed** and **stack limit** from the in-game **Mod Options** menu. MAM research upgrades still apply on top of your settings.
+Set the Dimensional Depot's **upload speed**, **stack limit** and **number of upload slots** from the in-game **Mod Options** menu, and let items you choose go to your upload slots **by themselves**. MAM research upgrades still apply on top of your settings.
 
 ## Installation
 
@@ -26,19 +26,42 @@ Open **Mods → Easy DD Config** from the main menu or the pause menu. Changes a
 |---|---|---|---|
 | Upload speed multiplier | 1.0 | 0.1 – 20 | Multiplies upload speed at every research level. Vanilla is 15 items/min per uploader at base and 240 with all research, so 2.0 gives 30 and 480. It also speeds up your own upload slots, as vanilla research does. |
 | Stack limit multiplier | 1.0 | 1 – 100 | Multiplies how many stacks of each item the depot can hold, including research upgrades. Vanilla is 1 stack at base and 5 with all research, so 3.0 gives 3 and 15. It can't go below vanilla, and the total is capped at 500 stacks per item type. |
-| Allow extreme multipliers (RISKY) | Off | On / Off | Raises the limits above to ×10,000 (upload speed) and ×100,000 (stacks). See [Extreme multipliers](#extreme-multipliers). |
+| Extra upload slots | 0 | 0 – 20 | Adds upload slots to every player's inventory, on top of the ones research gives (5 with all research). See [Extra upload slots](#extra-upload-slots). |
+| Auto-upload items you already carry | On | On / Off | On: listed items in your inventory move whenever an upload slot is free. Off: only items you pick up move, and only if a slot is free at that moment. This one is your own setting, even in multiplayer. |
+| Allow auto-upload | On | On / Off | Lets players use [auto-upload](#auto-upload). It does nothing until a player turns it on for themselves. Turning this off stops it for everyone; lists are kept. |
+| Allow extreme multipliers (RISKY) | Off | On / Off | Raises the limits above to ×10,000 (upload speed), ×100,000 (stacks) and 250 (extra upload slots). See [Extreme multipliers](#extreme-multipliers). |
 | Batch depot network updates (multiplayer) | On | On / Off | Only matters when you host or run a dedicated server. See [Multiplayer](#multiplayer). |
 
 A multiplier of 1.0 behaves exactly like the base game. Multipliers are rounded to one decimal place when applied, so 2.37 is used as 2.4.
 
+### Extra upload slots
+
+More slots make a longer queue, not faster uploads; for speed, use the upload speed multiplier. The slots appear once research has given you upload slots. When there are more than fit, the slot area scrolls.
+
+Lowering the number never deletes items. Items in the removed slots move to your other upload slots or your inventory, and a slot that still holds items stays until it is empty.
+
+The slots are saved with each character, so they stay if you remove the mod. To remove them first, set this to 0, load the save, and save it again before uninstalling.
+
+### Auto-upload
+
+Pick items, and they go from your inventory to your upload slots by themselves. The controls are in your inventory's Dimensional Depot panel, just above the upload slots:
+
+1. Tick **Auto-upload** to turn it on. It is off until you do.
+2. Press **Edit...** to choose the items. On a controller, press **Y** anywhere in the depot panel.
+3. Pick a mode:
+   - **Only picked items:** the items you pick go to your upload slots. Nothing else does.
+   - **Everything but picked items:** everything goes, except the items you pick. Equipment always stays with you, and the list starts with ammo, explosives, healing, food, and the fuel and filters your equipment uses.
+
+If you take items back out of an upload slot, that amount stays with you. Every player has their own list, saved in the world's save, so it is there when you come back to that world or server.
+
 ### Extreme multipliers
 
-**Back up your saves before turning this on.** With **Allow extreme multipliers** on, the upload speed multiplier goes up to ×10,000 (2,400,000 items/min per uploader with all research) and the stack limit multiplier up to ×100,000 (500,000 stacks per item with all research). The game's own limits still apply on top:
+**Back up your saves before turning this on.** With **Allow extreme multipliers** on, the upload speed multiplier goes up to ×10,000 (2,400,000 items/min per uploader with all research) and the stack limit multiplier up to ×100,000 (500,000 stacks per item with all research). Extra upload slots go up to 250. The game's own limits still apply on top:
 
 - The depot can't hold more of one item than the game can count (2,147,483,647). Stack totals are cut so that the largest stack size of any item can't go past that; the stack multiplier's tooltip shows the limit while the setting is on. In the base game the ×100,000 limit is reached first.
 - Uploads are limited by what is in each uploader, the room left in the depot, and how much your PC or server can process. Very high rates cost CPU, and network traffic in multiplayer, so the game may slow down or stutter, and real upload rates can end up below the configured ones.
 
-Turning the setting off clamps the multipliers back to the normal limits; nothing in the depot is deleted. Close and reopen the Mods menu after changing it, so the tooltips and limits shown are up to date.
+Turning the setting off clamps the multipliers and the extra slots back to the normal limits; nothing in the depot is deleted. Close and reopen the Mods menu after changing it, so the tooltips and limits shown are up to date.
 
 ## Multiplayer
 
@@ -58,10 +81,12 @@ Dedicated servers have no menu of their own. Use any of these:
   {
       "UploadSpeedMultiplier": 2,
       "StackLimitMultiplier": 3,
+      "ExtraUploadSlots": 0,
+      "AllowAutoUpload": true,
       "AllowExtremeMultipliers": false,
       "BatchDepotNetworkUpdates": true,
       "AllowAdminMenuChanges": true,
-      "SML_ModVersion_DoNotChange": "0.3.1"
+      "SML_ModVersion_DoNotChange": "0.4.0"
   }
   ```
   Then restart the server, or run `EasyDD.Reload` (below). `AllowAdminMenuChanges` exists only in the config file; it isn't shown in the Mods menu.
@@ -81,7 +106,7 @@ Dedicated servers have no menu of their own. Use any of these:
 - **Displayed upload rate:** the game's own rounding showed rates a hair low (e.g. "4,799.999 per min" at ×20 with all research). Since 0.3.0 the mod corrects the value the game displays, so every setting up to ×20 shows its exact rate. With extreme multipliers above about 8,000 items/min a tiny fraction can still show, because the game stores the time as a single-precision number.
 - **Other mods:** don't combine this mod with other mods that change the same depot settings. If something else overwrites them, this mod puts its values back within a few seconds and logs a warning.
 - **Game updates:** a game update can move data this mod reads directly. Since 0.3.2 the mod checks this when it starts: if something it relies on has changed, the affected part (the depot settings, network batching, admin menu sync or chat messages) stays off and the game log (`FactoryGame.log`) says which, with a line ending in "Look for an Easy DD Config update.", instead of crashing.
-- **Saves:** nothing is written into your save. Removing the mod returns the depot to vanilla values.
+- **Saves:** the multipliers write nothing into your save, and removing the mod returns them to vanilla. Two things are saved: extra upload slots, which stay on each character ([how to remove them first](#extra-upload-slots)), and the players' auto-upload lists, which the game ignores without the mod.
 - **Lowering the limit or removing the mod never deletes items.** If the depot holds more of an item than the new limit allows, everything stays and you can still take it out. Uploads of that item pause until the amount drops below the limit.
 
 ## Status

@@ -4,6 +4,11 @@ Changes made after the first public release are listed here.
 
 ## Unreleased
 
+### Added
+- **Extra upload slots:** up to 20 more upload slots for every player (up to 250 with extreme multipliers on). The slot area scrolls when they don't all fit. Lowering the number never deletes items. The slots are saved with each character; the README says how to remove them before uninstalling.
+- **Auto-upload:** items you choose go from your inventory to your upload slots by themselves. Turn it on above the upload slots in your inventory, then choose **Only picked items** or **Everything but picked items**. Equipment always stays with you in the second mode, and its list starts with ammo, healing, and the fuel and filters your equipment uses. Every player has their own list, saved with the world. It works with a controller too: Y in the depot panel opens the list.
+- **Allow auto-upload**, a setting for the host or server that turns auto-upload off for everyone, and **Auto-upload items you already carry**, a personal setting: turn it off to move only newly picked up items.
+
 ### Changed
 - New icon: a glowing settings gear inside a wireframe cube. The Mod Options menu shows it from the next release. Its source is now `Branding/Icon.svg`, and `Tools/make_icon.py` renders it to the PNG icons.
 
