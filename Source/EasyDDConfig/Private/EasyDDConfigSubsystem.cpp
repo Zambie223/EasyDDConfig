@@ -1175,7 +1175,8 @@ void AEasyDDConfigSubsystem::SendMenuChanges()
 
 bool AEasyDDConfigSubsystem::SetConfigValue(const UWorld* World, const FString& Key, const FString& ValueText, FString& OutMessage)
 {
-	if (World && World->GetNetMode() == NM_Client)
+	// AutoUploadExistingItems is each player's own setting, so a client may change it.
+	if (World && World->GetNetMode() == NM_Client && !Key.Equals(EasyDD::KeyAutoUploadExistingItems, ESearchCase::IgnoreCase))
 	{
 		OutMessage = TEXT("Refused: this is a client. Settings come from the host or server.");
 		return false;
