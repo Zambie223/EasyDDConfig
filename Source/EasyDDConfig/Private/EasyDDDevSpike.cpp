@@ -1,13 +1,15 @@
-// 0.4.0 spike: development console commands (EasyDD.Dev.*), compiled only when EASYDD_DEV_SPIKE=1. See EasyDDDevSpike.h.
+// Development console commands (EasyDD.Dev.*) for the scripted tests. Compiled only when EasyDDConfig.Build.cs sets
+// EASYDD_DEV_SPIKE=1; with 0 this file is empty, so nothing of it reaches a release build.
 
-#include "EasyDDDevSpike.h"
+#if EASYDD_DEV_SPIKE
 
+#include "CoreMinimal.h"
 #include "EasyDDAutoUploadSubsystem.h"
 #include "EasyDDAutoUploadUI.h"
 #include "EasyDDConfigLog.h"
 #include "FGPlayerController.h"
-
 #include "Blueprint/WidgetBlueprintGeneratedClass.h"
+#include "Blueprint/UserWidget.h"
 #include "Blueprint/WidgetTree.h"
 #include "Components/CanvasPanelSlot.h"
 #include "Components/PanelSlot.h"
@@ -22,11 +24,8 @@
 #include "InputActionValue.h"
 #include "Components/Border.h"
 #include "Components/Button.h"
-#include "Components/EditableTextBox.h"
 #include "Components/Image.h"
 #include "Components/PanelWidget.h"
-#include "Components/TextBlock.h"
-#include "Components/VerticalBox.h"
 #include "Engine/World.h"
 #include "EngineUtils.h"
 #include "FGCentralStorageSubsystem.h"
@@ -41,116 +40,8 @@
 #include "Resources/FGConsumableDescriptor.h"
 #include "Resources/FGEquipmentDescriptor.h"
 #include "Resources/FGItemDescriptor.h"
-#include "UObject/StrongObjectPtr.h"
 #include "UObject/UObjectIterator.h"
 #include "UObject/UnrealType.h"
-
-// ------------------------------------------------------------------ widgets (always compiled; only the commands create them)
-
-FString UEasyDDSpikeListener::Describe(const UFGInventoryComponent* Other) const
-{
-	if (!Other)
-	{
-		return TEXT("null");
-	}
-	if (Other == PlayerUpload.Get())
-	{
-		return TEXT("this player's UPLOAD inventory");
-	}
-	if (Other == PlayerMain.Get())
-	{
-		return TEXT("this player's MAIN inventory");
-	}
-	const AActor* Owner = Other->GetOwner();
-	return FString::Printf(TEXT("%s on %s (%s)"), *Other->GetName(), Owner ? *Owner->GetName() : TEXT("no owner"), Owner ? *Owner->GetClass()->GetName() : TEXT("-"));
-}
-
-void UEasyDDSpikeListener::OnAdded(TSubclassOf<UFGItemDescriptor> ItemClass, int32 NumAdded, UFGInventoryComponent* SourceInventory)
-{
-	const AActor* Owner = Watched.IsValid() ? Watched->GetOwner() : nullptr;
-	UE_LOG(LogEasyDDConfig, Log, TEXT("SPIKE ADD    %s %s: +%d %s, source %s (net mode %d, frame %llu)"), *PlayerName, *InventoryLabel, NumAdded,
-		ItemClass ? *ItemClass->GetName() : TEXT("null"), *Describe(SourceInventory), Owner ? static_cast<int32>(Owner->GetNetMode()) : -1, GFrameCounter);
-}
-
-void UEasyDDSpikeListener::OnRemoved(TSubclassOf<UFGItemDescriptor> ItemClass, int32 NumRemoved, UFGInventoryComponent* TargetInventory)
-{
-	const AActor* Owner = Watched.IsValid() ? Watched->GetOwner() : nullptr;
-	UE_LOG(LogEasyDDConfig, Log, TEXT("SPIKE REMOVE %s %s: -%d %s, target %s (net mode %d, frame %llu)"), *PlayerName, *InventoryLabel, NumRemoved,
-		ItemClass ? *ItemClass->GetName() : TEXT("null"), *Describe(TargetInventory), Owner ? static_cast<int32>(Owner->GetNetMode()) : -1, GFrameCounter);
-}
-
-bool UEasyDDSpikeModal::Initialize()
-{
-	const bool bResult = Super::Initialize();
-	if (WidgetTree && !WidgetTree->RootWidget)
-	{
-		UBorder* Backdrop = WidgetTree->ConstructWidget<UBorder>(UBorder::StaticClass(), TEXT("Backdrop"));
-		Backdrop->SetBrushColor(FLinearColor(0.0f, 0.0f, 0.0f, 0.6f));
-		Backdrop->SetHorizontalAlignment(HAlign_Center);
-		Backdrop->SetVerticalAlignment(VAlign_Center);
-		UBorder* Panel = WidgetTree->ConstructWidget<UBorder>(UBorder::StaticClass(), TEXT("Panel"));
-		Panel->SetBrushColor(FLinearColor(0.05f, 0.05f, 0.08f, 0.95f));
-		Panel->SetPadding(FMargin(24.0f));
-		UVerticalBox* Box = WidgetTree->ConstructWidget<UVerticalBox>(UVerticalBox::StaticClass(), TEXT("Box"));
-		UTextBlock* Text = WidgetTree->ConstructWidget<UTextBlock>(UTextBlock::StaticClass(), TEXT("Text"));
-		Text->SetText(FText::FromString(TEXT("Easy DD Config spike window.\nType in the box, then press Esc: only this window should close.")));
-		UEditableTextBox* Edit = WidgetTree->ConstructWidget<UEditableTextBox>(UEditableTextBox::StaticClass(), TEXT("Search"));
-		Edit->SetHintText(FText::FromString(TEXT("Search items...")));
-		Box->AddChildToVerticalBox(Text);
-		Box->AddChildToVerticalBox(Edit);
-		Panel->SetContent(Box);
-		Backdrop->SetContent(Panel);
-		WidgetTree->RootWidget = Backdrop;
-		SetIsFocusable(true);
-	}
-	return bResult;
-}
-
-FReply UEasyDDSpikeModal::NativeOnPreviewKeyDown(const FGeometry& InGeometry, const FKeyEvent& InKeyEvent)
-{
-	UE_LOG(LogEasyDDConfig, Log, TEXT("SPIKE MODAL preview key %s"), *InKeyEvent.GetKey().ToString());
-	if (InKeyEvent.GetKey() == EKeys::Escape || InKeyEvent.GetKey() == EKeys::Gamepad_FaceButton_Right)
-	{
-		UE_LOG(LogEasyDDConfig, Log, TEXT("SPIKE MODAL closing on %s"), *InKeyEvent.GetKey().ToString());
-		RemoveFromParent();
-		return FReply::Handled();
-	}
-	return Super::NativeOnPreviewKeyDown(InGeometry, InKeyEvent);
-}
-
-FReply UEasyDDSpikeModal::NativeOnKeyDown(const FGeometry& InGeometry, const FKeyEvent& InKeyEvent)
-{
-	UE_LOG(LogEasyDDConfig, Log, TEXT("SPIKE MODAL key %s"), *InKeyEvent.GetKey().ToString());
-	return FReply::Handled(); // keep keys from reaching the inventory screen behind the window
-}
-
-bool UEasyDDSpikeButton::Initialize()
-{
-	const bool bResult = Super::Initialize();
-	if (WidgetTree && !WidgetTree->RootWidget)
-	{
-		UButton* Button = WidgetTree->ConstructWidget<UButton>(UButton::StaticClass(), TEXT("SpikeButton"));
-		UTextBlock* Text = WidgetTree->ConstructWidget<UTextBlock>(UTextBlock::StaticClass(), TEXT("SpikeText"));
-		Text->SetText(FText::FromString(TEXT("Auto-upload (spike)")));
-		Button->AddChild(Text);
-		Button->OnClicked.AddDynamic(this, &UEasyDDSpikeButton::OnClicked);
-		WidgetTree->RootWidget = Button;
-	}
-	return bResult;
-}
-
-void UEasyDDSpikeButton::OnClicked()
-{
-	UE_LOG(LogEasyDDConfig, Log, TEXT("SPIKE BUTTON clicked; opening the spike window"));
-	if (UEasyDDSpikeModal* Modal = CreateWidget<UEasyDDSpikeModal>(GetOwningPlayer(), UEasyDDSpikeModal::StaticClass()))
-	{
-		Modal->AddToViewport(1000);
-		Modal->SetUserFocus(GetOwningPlayer());
-		Modal->SetKeyboardFocus();
-	}
-}
-
-#if EASYDD_DEV_SPIKE
 
 /** Defined next to UserIdOfState (EasyDDAutoUploadSubsystem.cpp). */
 extern bool GEasyDDDevSeparatePlayers;
@@ -352,8 +243,6 @@ namespace
 		return Found;
 	}
 
-	TArray<TStrongObjectPtr<UEasyDDSpikeListener>> GListeners;
-
 	void SpikeOut(FOutputDevice& Ar, const FString& Line)
 	{
 		Ar.Log(Line);
@@ -492,49 +381,6 @@ namespace
 				}
 				SpikeOut(Ar, FString::Printf(TEXT("%s: moved %d; upload %s; uploading now: %d"), *PlayerLabel(*It), Moved, *DescribeInventory(Upload), (*It)->IsUploadingToCentralStorage() ? 1 : 0));
 			}
-		}));
-
-	FAutoConsoleCommandWithWorldArgsAndOutputDevice GWatch(
-		TEXT("EasyDD.Dev.Watch"),
-		TEXT("EasyDD.Dev.Watch <1|0> - S3: log every item added to or removed from each player's main and upload inventories, with the source/target."),
-		FConsoleCommandWithWorldArgsAndOutputDeviceDelegate::CreateLambda([](const TArray<FString>& Args, UWorld* World, FOutputDevice& Ar)
-		{
-			for (const TStrongObjectPtr<UEasyDDSpikeListener>& Listener : GListeners)
-			{
-				if (UFGInventoryComponent* Inventory = Listener->Watched.Get())
-				{
-					Inventory->OnItemAddedDelegate.RemoveDynamic(Listener.Get(), &UEasyDDSpikeListener::OnAdded);
-					Inventory->OnItemRemovedDelegate.RemoveDynamic(Listener.Get(), &UEasyDDSpikeListener::OnRemoved);
-				}
-			}
-			GListeners.Reset();
-			if (Args.Num() >= 1 && Args[0] == TEXT("0"))
-			{
-				SpikeOut(Ar, TEXT("Watch off"));
-				return;
-			}
-			for (TActorIterator<AFGCharacterPlayer> It(World); It; ++It)
-			{
-				UFGInventoryComponent* Main = MainInventory(*It);
-				UFGInventoryComponent* Upload = UploadInventory(*It);
-				for (UFGInventoryComponent* Inventory : { Main, Upload })
-				{
-					if (!Inventory)
-					{
-						continue;
-					}
-					TStrongObjectPtr<UEasyDDSpikeListener> Listener(NewObject<UEasyDDSpikeListener>());
-					Listener->PlayerName = PlayerLabel(*It);
-					Listener->InventoryLabel = Inventory == Main ? TEXT("MAIN") : TEXT("UPLOAD");
-					Listener->Watched = Inventory;
-					Listener->PlayerMain = Main;
-					Listener->PlayerUpload = Upload;
-					Inventory->OnItemAddedDelegate.AddDynamic(Listener.Get(), &UEasyDDSpikeListener::OnAdded);
-					Inventory->OnItemRemovedDelegate.AddDynamic(Listener.Get(), &UEasyDDSpikeListener::OnRemoved);
-					GListeners.Add(Listener);
-				}
-			}
-			SpikeOut(Ar, FString::Printf(TEXT("Watching %d inventories (net mode %d); lines start with SPIKE ADD / SPIKE REMOVE"), GListeners.Num(), static_cast<int32>(World->GetNetMode())));
 		}));
 
 	FAutoConsoleCommandWithWorldArgsAndOutputDevice GCanUpload(
@@ -1633,37 +1479,6 @@ namespace
 				});
 			}
 			SpikeOut(Ar, FString::Printf(TEXT("DonorCheck %s: %d live checkbox(es); SPIKE DONOR lines in the log"), *Op, Found));
-		}));
-
-	FAutoConsoleCommandWithWorldArgsAndOutputDevice GInject(
-		TEXT("EasyDD.Dev.Inject"),
-		TEXT("EasyDD.Dev.Inject <widget class name part> <panel name> [index] - S6: add a test button to a named panel of a live widget (no hook, this session only)."),
-		FConsoleCommandWithWorldArgsAndOutputDeviceDelegate::CreateLambda([](const TArray<FString>& Args, UWorld* World, FOutputDevice& Ar)
-		{
-			if (Args.Num() < 2)
-			{
-				SpikeOut(Ar, TEXT("Usage: EasyDD.Dev.Inject <widget class name part> <panel name> [index]"));
-				return;
-			}
-			for (UUserWidget* Widget : FindLiveWidgets(World, Args[0]))
-			{
-				UPanelWidget* Panel = Widget->WidgetTree ? Cast<UPanelWidget>(Widget->WidgetTree->FindWidget(FName(*Args[1]))) : nullptr;
-				if (!Panel)
-				{
-					SpikeOut(Ar, FString::Printf(TEXT("%s: no panel named %s"), *Widget->GetName(), *Args[1]));
-					continue;
-				}
-				UEasyDDSpikeButton* Button = CreateWidget<UEasyDDSpikeButton>(Widget, UEasyDDSpikeButton::StaticClass());
-				if (Args.Num() >= 3)
-				{
-					Panel->InsertChildAt(FCString::Atoi(*Args[2]), Button);
-				}
-				else
-				{
-					Panel->AddChild(Button);
-				}
-				SpikeOut(Ar, FString::Printf(TEXT("%s: added the test button to %s (%s), now %d children"), *Widget->GetName(), *Args[1], *Panel->GetClass()->GetName(), Panel->GetChildrenCount()));
-			}
 		}));
 }
 
