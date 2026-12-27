@@ -79,7 +79,7 @@ public class EasyDDConfig : ModuleRules
 		});
 
 		// EasyDD.Dev.* console commands for the scripted tests (EasyDDDevSpike.cpp). MUST be 0 for any release build.
-		PrivateDefinitions.Add("EASYDD_DEV_SPIKE=1");
+		PrivateDefinitions.Add("EASYDD_DEV_SPIKE=0");
 		if (!PrivateDefinitions.Contains("EASYDD_DEV_SPIKE=0"))
 		{
 			PrivateDependencyModuleNames.Add("EnhancedInput"); // FInputActionValue, to open the inventory from a test command

@@ -2,7 +2,9 @@
 
 Changes made after the first public release are listed here.
 
-## Unreleased
+## 0.4.0-beta.1 (2026-12-27, pre-release)
+
+Needs game version 1.2.5.1 (build 520140) or newer and SML 3.12.1 or newer. Back up your save first. Not tested yet: internet play across several PCs, and two different Steam accounts.
 
 ### Added
 - **Extra upload slots:** up to 20 more upload slots for every player (up to 250 with extreme multipliers on). The slot area scrolls when they don't all fit. Lowering the number never deletes items. The slots are saved with each character; the README says how to remove them before uninstalling.
