@@ -73,6 +73,8 @@ private:
 	/** Adds gamepad Y (open the picker) to the depot panel's keybindings, unless the panel binds Y itself. */
 	void InstallPadKey();
 	bool OnTick(float DeltaTime);
+	/** Redraws the game's depot list when the stack limit has changed since the panel opened. */
+	void RefreshDepotList();
 	void StopTicking();
 	UEasyDDConfigRCO* GetRco() const;
 	bool IsAllowedByHost() const;
@@ -111,6 +113,8 @@ private:
 	FDelegateHandle StateHandle;
 	TWeakObjectPtr<UEasyDDConfigRCO> BoundRco;
 	bool bRequestedState = false;
+	/** The stacks per item the depot list was drawn with; 0: not known yet. */
+	int32 ShownStackLimit = 0;
 };
 
 /** One item in the picker: its icon, framed when picked. */

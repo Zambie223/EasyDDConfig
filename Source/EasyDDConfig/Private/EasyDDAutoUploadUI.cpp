@@ -8,6 +8,7 @@
 #include "Components/HorizontalBox.h"
 #include "Components/HorizontalBoxSlot.h"
 #include "Components/Image.h"
+#include "Components/ListViewBase.h"
 #include "Components/Overlay.h"
 #include "Components/OverlaySlot.h"
 #include "Components/ScrollBox.h"
@@ -42,6 +43,7 @@
 #include "FGRecipeManager.h"
 #include "FGSchematic.h"
 #include "FGSchematicManager.h"
+#include "FGUnlockSubsystem.h"
 #include "ItemAmount.h"
 #include "Resources/FGAnyUndefinedDescriptor.h"
 #include "Resources/FGBuildDescriptor.h"
@@ -59,6 +61,7 @@ namespace EasyDD::AutoUploadUI::Detail
 	const FName DonorTextName(TEXT("mGrabFromCentralStroageText")); // sic, the game's name
 	const FName DonorButtonName(TEXT("mGrabFromCentralStorageButton"));
 	const FName DonorCheckboxName(TEXT("mGrabFromCenralStorage")); // sic
+	const FName DepotListName(TEXT("mStorageList"));
 	const FName PickerName(TEXT("EasyDD_AutoUploadPicker"));
 	const FName BarName(TEXT("EasyDD_AutoUploadBar"));
 
@@ -436,7 +439,9 @@ void UEasyDDAutoUploadBar::NativeConstruct()
 	}
 	SummaryText->SetColorAndOpacity(FSlateColor(Dim));
 	bRequestedState = false;
+	ShownStackLimit = 0; // the panel was just built: its list has the current limits
 	Refresh();
+	RefreshDepotList();
 	InstallPadKey();
 	if (!TickHandle.IsValid())
 	{
@@ -561,7 +566,31 @@ void UEasyDDAutoUploadBar::StopTicking()
 bool UEasyDDAutoUploadBar::OnTick(float)
 {
 	Refresh(); // also picks up the host switch (replicated) and the RCO arriving after a join
+	RefreshDepotList();
 	return true;
+}
+
+/**
+ * The game's depot list reads each item's limit when it makes the row, and nothing tells it that the limit changed. Without
+ * this, a stack limit changed while the inventory is open (by the host, or an admin) shows only after reopening it.
+ */
+void UEasyDDAutoUploadBar::RefreshDepotList()
+{
+	const AFGUnlockSubsystem* Unlock = AFGUnlockSubsystem::Get(GetWorld());
+	const int32 Limit = Unlock ? Unlock->GetCentralStorageItemStackLimit() : 0;
+	if (Limit <= 0 || Limit == ShownStackLimit)
+	{
+		return;
+	}
+	const bool bFirst = ShownStackLimit == 0;
+	ShownStackLimit = Limit;
+	const UWidgetTree* Tree = EasyDD::AutoUploadUI::Detail::PanelTree(this);
+	UListViewBase* List = Tree && !bFirst ? Cast<UListViewBase>(Tree->FindWidget(EasyDD::AutoUploadUI::Detail::DepotListName)) : nullptr;
+	if (List)
+	{
+		List->RegenerateAllEntries();
+		UE_LOG(LogEasyDDConfig, Log, TEXT("Depot list redrawn: the limit is now %d stack(s) per item"), Limit);
+	}
 }
 
 UEasyDDConfigRCO* UEasyDDAutoUploadBar::GetRco() const
